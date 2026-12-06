@@ -415,6 +415,35 @@ func TestVerifyRefusals(t *testing.T) {
 	}
 }
 
+// The node RPC URL is checked once, at start-up. A redirect from that node
+// must not send the block lookup to another host (plain http, loopback or a
+// private address), whose answer would then decide the payment.
+func TestVerifyRefusesNodeRedirect(t *testing.T) {
+	f := newFixture(t)
+	order, _ := NewOrderID()
+	f.node[hashA] = sendBlock(f.payer, f.payTo, f.price, f.v.Offer(order).Representative, f.now.Add(-time.Minute))
+	target := httptest.NewServer(f.node)
+	t.Cleanup(target.Close)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirector.Close)
+	f.v.RPCURL = redirector.URL
+
+	// Both the verifier's own client and one the caller sets (as the gateway does).
+	for _, client := range []*http.Client{f.v.Client, {Timeout: 5 * time.Second}} {
+		f.v.Client = client
+		if _, err := f.v.Verify(context.Background(), order, hashA); err == nil {
+			t.Fatal("a block read through a node redirect paid the order")
+		}
+	}
+	// Nothing was claimed: the same block still pays through the node itself.
+	f.v.RPCURL = target.URL
+	if _, err := f.v.Verify(context.Background(), order, hashA); err != nil {
+		t.Fatalf("direct verify after refused redirect: %v", err)
+	}
+}
+
 func TestNewVerifierConfiguration(t *testing.T) {
 	payTo, _ := EncodeAccount(bytes.Repeat([]byte{0x22}, 32))
 	price := big.NewInt(1)

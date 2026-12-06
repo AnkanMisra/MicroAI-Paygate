@@ -195,10 +195,14 @@ func (v *Verifier) blockInfo(ctx context.Context, hash string) (*blockInfo, erro
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := v.Client
-	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
+	// Never follow a redirect: RPCURL was checked at start-up (https, or http
+	// on loopback), and a redirect would let the node hand the lookup to a
+	// host that check never saw. A copy, so the caller's client is unchanged.
+	client := http.Client{Timeout: 5 * time.Second}
+	if v.Client != nil {
+		client = *v.Client
 	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("nanopay: node RPC: %w", err)
