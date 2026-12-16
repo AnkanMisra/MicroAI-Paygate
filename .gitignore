@@ -52,3 +52,8 @@ docs
 # Ignored Components
 agent/
 issues/
+
+# Local worktrees and nested checkouts. The nested gateway clone can contain secrets.
+.worktrees/
+.claude/
+kiro-openai-gateway/
