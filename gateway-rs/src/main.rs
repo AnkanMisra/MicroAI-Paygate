@@ -56,7 +56,7 @@ impl Upstream for HttpUpstream {
         let response = self
             .client
             .post(format!("{}/verify", self.config.verifier_url))
-            .timeout(VERIFIER_TIMEOUT)
+            .timeout(self.config.verifier_timeout)
             .header(
                 reqwest::header::CONTENT_TYPE,
                 reqwest::header::HeaderValue::from_static("application/json"),
@@ -78,7 +78,7 @@ impl Upstream for HttpUpstream {
         let response = self
             .client
             .post(format!("{}/api/generate", self.config.ollama_url))
-            .timeout(MODEL_TIMEOUT)
+            .timeout(self.config.model_timeout)
             .json(&json!({"model":model, "prompt":prompt, "stream":false}))
             .send()
             .await
@@ -106,6 +106,8 @@ struct Config {
     recipient: String,
     amount: String,
     chain_id: u64,
+    verifier_timeout: Duration,
+    model_timeout: Duration,
 }
 
 impl Config {
@@ -137,6 +139,8 @@ impl Config {
             ollama_model: env::var("OLLAMA_MODEL").unwrap_or_else(|_| "llama2".into()),
             private_key,
             recipient,
+            verifier_timeout: VERIFIER_TIMEOUT,
+            model_timeout: MODEL_TIMEOUT,
             amount: env::var("PAYMENT_AMOUNT").unwrap_or_else(|_| "0.001".into()),
             chain_id,
         })
@@ -686,6 +690,8 @@ mod tests {
             recipient: checksum_address(TEST_RECIPIENT).unwrap(),
             amount: "0.001".into(),
             chain_id: 84532,
+            verifier_timeout: Duration::from_millis(200),
+            model_timeout: Duration::from_millis(200),
         }
     }
     fn stub_upstream(is_valid: bool) -> Arc<StubUpstream> {
@@ -1318,5 +1324,59 @@ mod tests {
         ] {
             assert!(value["context"].get(field).is_none(), "{field}");
         }
+    }
+
+    #[tokio::test]
+    async fn stalled_verifier_and_model_return_before_the_deadline() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let _hold = socket;
+                    std::future::pending::<()>().await;
+                });
+            }
+        });
+        let url = format!("http://{address}");
+        let config = test_config(url.clone(), url);
+        let upstream = HttpUpstream {
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap(),
+            config: config.clone(),
+        };
+        let context = PaymentContext {
+            recipient: config.recipient.clone(),
+            token: "USDC".into(),
+            amount: config.amount.clone(),
+            nonce: "stall-nonce".into(),
+            chain_id: config.chain_id,
+            timestamp: 1_700_000_000,
+        };
+        let started = std::time::Instant::now();
+        assert!(upstream.verify(&context, "0xsig").await.is_err());
+        assert!(upstream.summarize("bench-stub", "prompt").await.is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        let response = app(test_state(config, Arc::new(upstream)))
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/ai/summarize")
+                    .header("content-type", "application/json")
+                    .header("X-402-Signature", "0xsig")
+                    .header("X-402-Nonce", "stall-nonce")
+                    .header("X-402-Timestamp", "1700000000")
+                    .body(Body::from(r#"{"text":"hello"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     }
 }
