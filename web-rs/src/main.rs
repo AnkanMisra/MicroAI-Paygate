@@ -3,8 +3,8 @@ use axum::http::StatusCode;
 use axum::response::Html;
 use axum::routing::{get, post};
 use axum::{Form, Router};
-use ethers::signers::{LocalWallet, Signer};
-use ethers::types::transaction::eip712::TypedData;
+use ethers_core::types::transaction::eip712::TypedData;
+use ethers_signers::{LocalWallet, Signer};
 use serde::Deserialize;
 use std::env;
 use std::net::SocketAddr;
@@ -107,7 +107,7 @@ async fn paid_retry(
 ) -> Result<reqwest::Response, String> {
     let wallet: LocalWallet = BENCH_KEY
         .parse()
-        .map_err(|error: ethers::signers::WalletError| error.to_string())?;
+        .map_err(|error: ethers_signers::WalletError| error.to_string())?;
     let wallet = wallet.with_chain_id(ctx.chain_id);
     let typed = payment_typed_data(ctx)?;
     let signature = wallet
@@ -286,7 +286,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{HeaderMap, Request};
     use axum::Json;
-    use ethers::types::Signature;
+    use ethers_core::types::Signature;
     use http_body_util::BodyExt;
     use std::str::FromStr;
     use std::sync::atomic::{AtomicUsize, Ordering};
