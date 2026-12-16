@@ -14,23 +14,23 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use sha3::Keccak256;
 use std::{
-    collections::HashMap,
     env,
     net::SocketAddr,
-    sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const DEFAULT_RECIPIENT: &str = "0x2cAF48b4BA1C58721a85dFADa5aC01C2DFa62219";
 const TEST_RECIPIENT: &str = "0x1234567890123456789012345678901234567890";
 const DEFAULT_KEY: &str = "380eb0f3d505f087e438eca80bc4df9a7faa24f868e69fc0440261a0fc0567dc";
 const ENDPOINT: &str = "/api/ai/summarize";
+const VERIFIER_TIMEOUT: Duration = Duration::from_secs(2);
+const MODEL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 struct AppState {
     config: Config,
     upstream: Arc<dyn Upstream>,
-    receipts: Arc<Mutex<HashMap<String, SignedReceipt>>>,
 }
 
 #[async_trait::async_trait]
@@ -56,6 +56,7 @@ impl Upstream for HttpUpstream {
         let response = self
             .client
             .post(format!("{}/verify", self.config.verifier_url))
+            .timeout(VERIFIER_TIMEOUT)
             .header(
                 reqwest::header::CONTENT_TYPE,
                 reqwest::header::HeaderValue::from_static("application/json"),
@@ -77,6 +78,7 @@ impl Upstream for HttpUpstream {
         let response = self
             .client
             .post(format!("{}/api/generate", self.config.ollama_url))
+            .timeout(MODEL_TIMEOUT)
             .json(&json!({"model":model, "prompt":prompt, "stream":false}))
             .send()
             .await
@@ -380,9 +382,6 @@ async fn summarize(State(state): State<AppState>, headers: HeaderMap, body: Byte
             );
         }
     };
-    if let Ok(mut store) = state.receipts.lock() {
-        store.insert(receipt.receipt.id.clone(), receipt.clone());
-    }
     let encoded = match json_bytes_go(&receipt) {
         Ok(bytes) => STANDARD.encode(bytes),
         Err(_) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "receipt_encoding_failed"),
@@ -608,11 +607,7 @@ async fn main() {
         client,
         config: config.clone(),
     });
-    let state = AppState {
-        config,
-        upstream,
-        receipts: Arc::new(Mutex::new(HashMap::new())),
-    };
+    let state = AppState { config, upstream };
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(address)
         .await
@@ -626,6 +621,7 @@ async fn main() {
 mod tests {
     use super::*;
     use axum::{body::Body, http::Request};
+    use std::sync::Mutex;
     use tower::ServiceExt;
 
     struct StubVerifier {
@@ -720,11 +716,7 @@ mod tests {
         })
     }
     fn test_state(config: Config, upstream: Arc<dyn Upstream>) -> AppState {
-        AppState {
-            config,
-            upstream,
-            receipts: Arc::new(Mutex::new(HashMap::new())),
-        }
+        AppState { config, upstream }
     }
     #[test]
     fn verifier_null_fields_deserialize() {

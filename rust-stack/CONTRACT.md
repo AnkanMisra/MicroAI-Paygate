@@ -9,9 +9,15 @@ Local boot and benchmark contract for the Rust verifier, gateway, and web. Ports
 | Gateway | `127.0.0.1:3000` | `GET /healthz` returns HTTP 200 |
 | Web | `127.0.0.1:3001` | `GET /healthz` returns HTTP 200 |
 | Verifier | `127.0.0.1:3002` | `GET /health` returns HTTP 200 |
-| Ollama stub | `127.0.0.1:11435` | `POST /api/generate` returns the fixed JSON below |
+| Ollama stub | `127.0.0.1:11435` | `GET /api/tags` returns HTTP 200 |
 
-If `gateway-rs/` or `web-rs/` is missing, the runner exits before compiling or starting. When both exist, it builds the verifier, gateway-rs, and web-rs, then boots them. It does not start a partial stack. The verifier listens with `VERIFIER_NONCE_STORE=memory`, `PORT=3002`, `BIND_ADDRESS=127.0.0.1`, and `EXPECTED_CHAIN_ID=84532`. The gateway uses `RECEIPT_STORE=memory`, `RATE_LIMIT_ENABLED=false` (rate limit off), `CACHE_ENABLED=false`, `AI_PROVIDER=ollama`, `OLLAMA_URL=http://127.0.0.1:11435`, `OLLAMA_MODEL=bench-stub`, `VERIFIER_URL=http://127.0.0.1:3002`, `PORT=3000`, `PAYMENT_AMOUNT=0.001`, `CHAIN_ID=84532`, and `RECIPIENT_ADDRESS=0x1234567890123456789012345678901234567890`. Web uses `PORT=3001` and `GATEWAY_URL=http://127.0.0.1:3000`.
+The runner checks that all three crate manifests are present before compiling or starting. It builds the verifier, gateway-rs, and web-rs in release mode, then boots them. It uses Cargo's resolved target directories (including `CARGO_TARGET_DIR`), checks that all four loopback ports are available, and only writes `rust-stack/logs/ready` once every child is running and all four health checks pass. If a service exits, the runner stops the others and removes the ready marker.
+
+The verifier listens with `VERIFIER_NONCE_STORE=memory`, `PORT=3002`, `BIND_ADDRESS=127.0.0.1`, and `EXPECTED_CHAIN_ID=84532`.
+
+The gateway accepts `RECEIPT_STORE=memory` for compatibility and uses `AI_PROVIDER=ollama`, `OLLAMA_URL=http://127.0.0.1:11435`, `OLLAMA_MODEL=bench-stub`, `VERIFIER_URL=http://127.0.0.1:3002`, `PORT=3000`, `PAYMENT_AMOUNT=0.001`, `CHAIN_ID=84532`, and `RECIPIENT_ADDRESS=0x1234567890123456789012345678901234567890`.
+
+Web uses `PORT=3001` and `GATEWAY_URL=http://127.0.0.1:3000`.
 
 Verifier liveness body:
 
@@ -31,7 +37,7 @@ The stub is not a model. `POST /api/generate` returns exactly:
 {"response":"Rust stack stub summary. Second sentence is fixed."}
 ```
 
-`GET /api/tags` returns HTTP 200 so an Ollama-style readiness check can pass. Do not point this boot at a funded wallet or a real model.
+`GET /api/tags` returns HTTP 200 with `{"models":[]}` for the readiness check. Do not point this boot at a funded wallet or a real model.
 
 ## 402 challenge
 
@@ -72,7 +78,7 @@ Send the same JSON body with:
 | `X-402-Timestamp` | `paymentContext.timestamp` in decimal seconds |
 | `X-402-Payer` | Only for authorization version 2 |
 
-Success is HTTP 200. The body is `{"result":"..."}`. The gateway-signed receipt is only in the `X-402-Receipt` header (standard base64 of the receipt JSON), not in the body.
+Success is HTTP 200. The body is `{"result":"..."}`. The gateway-signed receipt is only in the `X-402-Receipt` header (standard base64 of the receipt JSON), not in the body. The gateway does not retain the receipt.
 
 The nonce is one-time. Reuse is rejected (`nonce_already_used`). A bad signature is rejected. A missing or zero timestamp on a signed retry is `invalid_timestamp`. Do not put paid requests through `wrk` unless every request has its own signature. `bench.sh` never does a paid `wrk`. It may send one sequential paid request and check the HTTP status and the word `result`.
 

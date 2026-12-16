@@ -5,25 +5,50 @@ set -euo pipefail
 
 if [[ $# -gt 0 ]]; then
   echo "usage: rust-stack/bench.sh" >&2
-  echo "Assumes rust-stack/run-stack.sh is already up. Takes no arguments." >&2
+  echo "Assumes rust-stack/run-stack.sh is already up. Set OUT_DIR to an external results directory." >&2
   exit 2
 fi
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Fixed path. Ignore a parent OUT_DIR so results cannot land in the git repo.
-OUT_DIR="/Users/ankan-macbook/Desktop/Code/MicroAI-Paygate-benchmarks/2026-12-16-rust"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 BENCH_KEY="0x380eb0f3d505f087e438eca80bc4df9a7faa24f868e69fc0440261a0fc0567dc"
 RECIPIENT="0x1234567890123456789012345678901234567890"
 STATUS=0
+# All benchmark HTTP targets are local; never send demo traffic to a proxy.
+export NO_PROXY=127.0.0.1,localhost
+export no_proxy="$NO_PROXY"
 
-case "$OUT_DIR" in
-  "$ROOT_DIR"|"$ROOT_DIR"/*)
-    echo "refusing to write benchmark results inside the git repo" >&2
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "python3 is required for benchmark path validation and request checks" >&2
+  exit 1
+fi
+
+# Resolve symlinks and '..' before creating anything. For the default, validate
+# the temporary parent first, then give each run its own results directory.
+requested_dir="${OUT_DIR:-}"
+OUT_DIR="$(python3 - "$ROOT_DIR" "${requested_dir:-${TMPDIR:-/tmp}}" <<'PYTHON'
+import os
+import sys
+
+root, requested = sys.argv[1:]
+path = os.path.realpath(requested)
+if os.path.commonpath((root, path)) == root:
+    sys.exit("refusing to write benchmark results inside the git repo")
+print(path)
+PYTHON
+)"
+if [[ -z "$requested_dir" ]]; then
+  OUT_DIR="$(mktemp -d "${OUT_DIR%/}/microai-paygate-rust-bench.XXXXXXXX")"
+else
+  mkdir -p "$OUT_DIR"
+fi
+
+for file in counters.txt verifier-wrk.txt verifier-console.txt gateway-healthz-wrk.txt \
+  gateway-healthz-counters.txt unpaid-summarize.txt paid-check.txt; do
+  if [[ -L "$OUT_DIR/$file" ]]; then
+    echo "refusing to write benchmark results through a symlink: $OUT_DIR/$file" >&2
     exit 1
-    ;;
-esac
-
-mkdir -p "$OUT_DIR"
+  fi
+done
 : >"$OUT_DIR/counters.txt"
 
 record() {
@@ -58,13 +83,6 @@ record "output_dir=$OUT_DIR"
 record "runs=1"
 record "comparison=no"
 record "bench_key_warning=unfunded demo key only"
-
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "python3 is required for the unpaid summarize count" >&2
-  record "python3=missing"
-  record "bench_status=failed"
-  exit 1
-fi
 
 if ! command -v wrk >/dev/null 2>&1; then
   echo "wrk is not installed; skipping the verifier wrk leg and the gateway /healthz wrk leg"
@@ -104,6 +122,7 @@ PY
     echo "verifier wrk: one run, threads=2 connections=16 duration=5s"
     set +e
     RESULTS_FILE="$OUT_DIR/verifier-wrk.txt" \
+      VERIFIER_URL="http://127.0.0.1:3002" \
       THREADS=2 \
       CONNECTIONS=16 \
       DURATION=5s \
@@ -115,10 +134,11 @@ PY
       PAYMENT_TOKEN=USDC \
       CHAIN_ID=84532 \
       bash "$ROOT_DIR/bench/bench.sh" | tee "$OUT_DIR/verifier-console.txt"
-    verifier_rc=${PIPESTATUS[0]}
+    pipeline_status=("${PIPESTATUS[@]}")
     set -e
+    record "verifier_tee_exit=${pipeline_status[1]}"
     record "verifier_leg=ran"
-    record "verifier_exit=$verifier_rc"
+    record "verifier_exit=${pipeline_status[0]}"
     for key in validity_check_invalid_responses validity_check_non_200_responses validity_check_payload_exhausted_requests; do
       value="$(counter_value "$OUT_DIR/verifier-wrk.txt" "$key")"
       if [[ -z "$value" ]]; then
@@ -129,7 +149,7 @@ PY
         STATUS=1
       fi
     done
-    if [[ "$verifier_rc" -ne 0 ]]; then
+    if [[ "${pipeline_status[0]}" -ne 0 || "${pipeline_status[1]}" -ne 0 ]]; then
       STATUS=1
     fi
   fi
@@ -137,11 +157,12 @@ PY
   echo "gateway /healthz wrk: one run, threads=2 connections=32 duration=5s"
   set +e
   wrk --latency -t2 -c32 -d5s "http://127.0.0.1:3000/healthz" | tee "$OUT_DIR/gateway-healthz-wrk.txt"
-  gateway_rc=${PIPESTATUS[0]}
+  pipeline_status=("${PIPESTATUS[@]}")
   set -e
+  record "gateway_healthz_tee_exit=${pipeline_status[1]}"
   record "gateway_healthz_leg=ran"
-  record "gateway_healthz_exit=$gateway_rc"
-  if [[ "$gateway_rc" -ne 0 ]]; then
+  record "gateway_healthz_exit=${pipeline_status[0]}"
+  if [[ "${pipeline_status[0]}" -ne 0 || "${pipeline_status[1]}" -ne 0 ]]; then
     STATUS=1
   fi
   set +e
@@ -235,10 +256,11 @@ print("unpaid_other_status=%s" % sum(other.values()))
 for code in sorted(other):
     print("unpaid_status_%s=%s" % (code, other[code]))
 PY
-unpaid_rc=${PIPESTATUS[0]}
+pipeline_status=("${PIPESTATUS[@]}")
 set -e
+record "unpaid_tee_exit=${pipeline_status[1]}"
 record_keys "$OUT_DIR/unpaid-summarize.txt"
-if [[ "$unpaid_rc" -ne 0 ]]; then
+if [[ "${pipeline_status[0]}" -ne 0 || "${pipeline_status[1]}" -ne 0 ]]; then
   STATUS=1
 fi
 unpaid_402="$(counter_value "$OUT_DIR/unpaid-summarize.txt" "unpaid_http_402")"
@@ -255,7 +277,6 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 import urllib.error
 import urllib.request
 
@@ -384,18 +405,11 @@ if (ctx.authorizationVersion === 2) {
 }
 process.stdout.write(JSON.stringify({ signature: signature, payer: wallet.address }));
 """
-path = ""
-try:
-    with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as handle:
-        handle.write(signer)
-        path = handle.name
-    env = os.environ.copy()
-    env["PAYMENT_CONTEXT"] = json.dumps(ctx)
-    env["BENCH_WALLET_PRIVATE_KEY"] = key
-    signed = subprocess.run(["bun", path], cwd=root, capture_output=True, text=True, env=env)
-finally:
-    if path:
-        os.unlink(path)
+# Run the signer with the same working directory and module resolution as
+# the probe above, rather than resolving ethers relative to a temp script.
+env = os.environ.copy()
+env["PAYMENT_CONTEXT"] = json.dumps(ctx)
+signed = subprocess.run(["bun", "-e", signer], cwd=root, capture_output=True, text=True, env=env)
 if signed.returncode != 0:
     finish("fail", code, body, "signer failed: %s" % redact(signed.stderr)[-300:])
 try:
@@ -419,10 +433,11 @@ if paid_code == 200 and re.search(br"\bresult\b", paid_body or b""):
     finish("pass", paid_code, paid_body, "")
 finish("fail", paid_code, paid_body, "paid response must be HTTP 200 and contain the word result")
 PY
-paid_rc=${PIPESTATUS[0]}
+pipeline_status=("${PIPESTATUS[@]}")
 set -e
+record "paid_tee_exit=${pipeline_status[1]}"
 record_keys "$OUT_DIR/paid-check.txt"
-if [[ "$paid_rc" -ne 0 ]]; then
+if [[ "${pipeline_status[0]}" -ne 0 || "${pipeline_status[1]}" -ne 0 ]]; then
   STATUS=1
 fi
 

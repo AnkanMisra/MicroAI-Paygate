@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'verifier/**'
+      - 'gateway-rs/**'
+      - 'web-rs/**'
       - 'tests/fixtures/payment-authorization-v2.json'
       - 'deploy/fly/verifier.fly.toml'
       - 'docker-compose.yml'
@@ -12,6 +14,8 @@ on:
     branches: [main]
     paths:
       - 'verifier/**'
+      - 'gateway-rs/**'
+      - 'web-rs/**'
       - 'tests/fixtures/payment-authorization-v2.json'
       - 'deploy/fly/verifier.fly.toml'
       - 'docker-compose.yml'
@@ -31,6 +35,11 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run cargo test
-        working-directory: verifier
-        run: cargo test
+      - name: Test the verifier
+        run: cargo test --locked --manifest-path verifier/Cargo.toml
+
+      - name: Test the Rust gateway
+        run: cargo test --locked --manifest-path gateway-rs/Cargo.toml
+
+      - name: Test the Rust web app
+        run: cargo test --locked --manifest-path web-rs/Cargo.toml
