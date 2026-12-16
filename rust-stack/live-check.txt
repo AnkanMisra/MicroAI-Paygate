@@ -1,0 +1,60 @@
+SHA: 7f12773ba4a9e2ec632e6b82bdfb1ce3d0040059
+Stack: rust-stack/run-stack.sh (verifier release :3002, stub :11435, gateway-rs release :3000, web-rs release :3001)
+
+== 1. web-rs cargo test ==
+command: cd web-rs && cargo test --offline
+exit 0 both times. 3 passed: healthz_returns_ok, index_has_form_and_status, local_gateway_402_then_200_displays_result.
+A temporary hash probe was added and fully reverted before the second run. web-rs sources are unchanged.
+
+== 2. GET http://127.0.0.1:3001/healthz ==
+command: curl -sS -D - http://127.0.0.1:3001/healthz
+HTTP/1.1 200 OK
+content-type: text/plain; charset=utf-8
+content-length: 2
+date: Wed, 16 Dec 2026 08:30:48 GMT
+body: ok
+
+== 3. POST http://127.0.0.1:3001/summarize text=hello ==
+command: curl -sS -D - -X POST http://127.0.0.1:3001/summarize -H 'content-type: application/x-www-form-urlencoded' --data 'text=hello'
+HTTP/1.1 200 OK
+content-type: text/html; charset=utf-8
+content-length: 1302
+date: Wed, 16 Dec 2026 08:30:48 GMT
+status excerpt: role="status" aria-live="polite"><h2>Payment required</h2><dl><dt>recipient</dt><dd>0x1234567890123456789012345678901234567890</dd><dt>token</dt><dd>USDC</dd><dt>amount</dt><dd>0.001</dd><dt>chainId</dt><dd>84532</dd><dt>nonce</dt><dd>e5bea0ab-cc2d-4e22-943d-784d7d7133e6</dd><dt>timestamp</dt><dd>1797409848</dd></dl><p>Gateway returned 502 Bad Gateway: {&quot;correlation_id&quot;:&quot;unknown&quot;,&quot;error&quot;:&quot;verification_unavailable&quot;}</p></section></body></html>
+contains 'Rust stack stub summary': False
+
+== 4. second identical form post ==
+HTTP/1.1 200 OK
+content-type: text/html; charset=utf-8
+content-length: 1302
+date: Wed, 16 Dec 2026 08:30:48 GMT
+status excerpt: role="status" aria-live="polite"><h2>Payment required</h2><dl><dt>recipient</dt><dd>0x1234567890123456789012345678901234567890</dd><dt>token</dt><dd>USDC</dd><dt>amount</dt><dd>0.001</dd><dt>chainId</dt><dd>84532</dd><dt>nonce</dt><dd>16d8ae9b-2cf7-47ab-8359-8841b5a83c09</dd><dt>timestamp</dt><dd>1797409848</dd></dl><p>Gateway returned 502 Bad Gateway: {&quot;correlation_id&quot;:&quot;unknown&quot;,&quot;error&quot;:&quot;verification_unavailable&quot;}</p></section></body></html>
+contains 'Rust stack stub summary': False
+
+== 5. replay signed request directly to gateway ==
+A fresh 402 was signed with the same bench key using EIP-712 Payment (ethers v6, hash matches web-rs ethers).
+POST /api/ai/summarize twice with the same X-402-Signature, X-402-Nonce, X-402-Timestamp, and body.
+gateway first: 502 {"correlation_id":"unknown","error":"verification_unavailable"}
+gateway second: 409 {"correlation_id":"unknown","error":"nonce_already_used"}
+Second status is not 200. It is 409 only because the verifier already claimed the nonce on the first call.
+The first call still did not return the summary.
+
+== direct verifier body for a valid signature ==
+POST http://127.0.0.1:3002/verify with the web-rs/ethers.js signature for the gateway payment context
+verifier 200 {"is_valid":true,"recovered_address":"0x3cdb3d9e1b74692bb1e3bb5fc81938151ca64b02","error":null}
+That success body is what gateway-rs then fails to deserialize (error is JSON null, recovered_address is sometimes null on failures).
+
+== unauthenticated gateway challenge ==
+HTTP/1.1 402 Payment Required
+content-type: application/json
+content-length: 266
+date: Wed, 16 Dec 2026 08:30:48 GMT
+body: {"error":"Payment Required","message":"Please sign the payment context","paymentContext":{"amount":"0.001","chainId":84532,"nonce":"e13463c3-2851-4635-aaab-9af44052b76e","recipient":"0x1234567890123456789012345678901234567890","timestamp":1797409848,"token":"USDC"}}
+
+== defect ==
+gateway-rs/src/main.rs VerifyResponse deserializes recovered_address and error as String.
+serde_json rejects JSON null. #[serde(default)] does not turn null into "".
+verifier/src/main.rs success JSON sets error to null. HttpUpstream::verify maps the parse error to Err(()) and summarize returns 502 verification_unavailable.
+Verifier still claims the nonce before returning success, so the paid attempt is consumed and Ollama is never called.
+web-rs signing is not the failure: EIP-712 hash for a fixed context is 0x4bd84b9e1f81e8165daadf2d5802df8ae5c24b0347f833da78033a823adb0404 in both web-rs ethers and ethers.js, and the verifier returns is_valid true.
+Recipient 0x1234567890123456789012345678901234567890 has no a-f digits, so checksum casing cannot change the address.
