@@ -37,7 +37,6 @@ struct AppState {
     nonce_store: Arc<NonceStore>,
     signature_expiry_seconds: u64,
     clock_skew_seconds: u64,
-    log_requests: bool,
 }
 
 struct MemoryNonceStore {
@@ -299,15 +298,12 @@ async fn main() {
     let expected_chain_id = get_expected_chain_id();
     let nonce_store =
         build_nonce_store_from_env().expect("failed to configure verifier nonce store");
-    // Exact "1" only. Read once here so the request path never touches the environment.
-    let log_requests = env::var("VERIFIER_LOG_REQUESTS").ok().as_deref() == Some("1");
     let state = AppState {
         max_body_size: limit,
         expected_chain_id,
         nonce_store,
         signature_expiry_seconds: get_env_u64("SIGNATURE_EXPIRY_SECONDS", 300),
         clock_skew_seconds: get_env_u64("SIGNATURE_CLOCK_SKEW_SECONDS", 60),
-        log_requests,
     };
     let recorder = PrometheusBuilder::new()
         .install_recorder()
@@ -771,9 +767,7 @@ async fn verify_signature(
     };
 
     // 3. Now that we have a safe payload, proceed with your existing logic
-    if state.log_requests {
-        println!("[CID: {}] Verify nonce={}", cid, payload.context.nonce);
-    }
+    println!("[CID: {}] Verify nonce={}", cid, payload.context.nonce);
 
     if payload.context.chain_id != state.expected_chain_id {
         record_verification_failure(&request_start, "chain_id_mismatch");
@@ -1017,7 +1011,6 @@ mod tests {
             nonce_store,
             signature_expiry_seconds,
             clock_skew_seconds,
-            log_requests: false,
         }
     }
 
@@ -2124,7 +2117,6 @@ mod tests {
             nonce_store: memory_nonce_store(),
             signature_expiry_seconds: 300,
             clock_skew_seconds: 60,
-            log_requests: false,
         };
         let app = Router::new()
             .route("/verify", post(verify_signature))
