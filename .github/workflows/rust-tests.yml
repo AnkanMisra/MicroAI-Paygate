@@ -6,6 +6,7 @@ on:
       - 'verifier/**'
       - 'gateway-rs/**'
       - 'web-rs/**'
+      - 'rust-stack/**'
       - 'tests/fixtures/payment-authorization-v2.json'
       - 'deploy/fly/verifier.fly.toml'
       - 'docker-compose.yml'
@@ -16,6 +17,7 @@ on:
       - 'verifier/**'
       - 'gateway-rs/**'
       - 'web-rs/**'
+      - 'rust-stack/**'
       - 'tests/fixtures/payment-authorization-v2.json'
       - 'deploy/fly/verifier.fly.toml'
       - 'docker-compose.yml'
@@ -43,3 +45,7 @@ jobs:
 
       - name: Test the Rust web app
         run: cargo test --locked --manifest-path web-rs/Cargo.toml
+
+      - name: Exercise the local Rust stack
+        timeout-minutes: 15
+        run: bash rust-stack/smoke.sh

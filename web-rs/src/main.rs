@@ -293,6 +293,44 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tower::ServiceExt;
 
+    #[tokio::test]
+    #[ignore = "requires the loopback stack runner"]
+    async fn local_stack_signed_retry_returns_receipt() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let state = AppState {
+            client,
+            gateway: DEFAULT_GATEWAY.to_owned(),
+        };
+        let url = format!("{}/api/ai/summarize", state.gateway);
+        let text = "Local stack smoke test";
+        let response = state
+            .client
+            .post(&url)
+            .json(&serde_json::json!({ "text": text }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+        let challenge: Challenge = response.json().await.unwrap();
+        let retry = paid_retry(&state, &url, text, &challenge.payment_context)
+            .await
+            .unwrap();
+        assert_eq!(retry.status(), StatusCode::OK);
+        assert!(retry
+            .headers()
+            .get("X-402-Receipt")
+            .is_some_and(|receipt| !receipt.is_empty()));
+        let body: serde_json::Value = retry.json().await.unwrap();
+        assert_eq!(
+            body["result"],
+            "Rust stack stub summary. Second sentence is fixed."
+        );
+    }
+
     struct StubState {
         hits: AtomicUsize,
         signature: Mutex<String>,
