@@ -53,7 +53,7 @@ type FileClaimStore struct {
 // leaves behind: Claim never reported it as recorded, so it is cut off and the
 // next append starts on a fresh line.
 func OpenFileClaimStore(path string) (*FileClaimStore, error) {
-	f, created, err := openClaimsFile(path)
+	f, _, err := openClaimsFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -61,12 +61,12 @@ func OpenFileClaimStore(path string) (*FileClaimStore, error) {
 		f.Close()
 		return nil, fmt.Errorf("%w: %s: %v", ErrClaimsLocked, path, err)
 	}
-	if created {
-		// Make the new directory entry durable, not only the file's contents.
-		if err := syncDir(filepath.Dir(path)); err != nil {
-			f.Close()
-			return nil, err
-		}
+	// Make the file's directory entry durable before any claim is accepted.
+	// This runs whichever opener created the file: if another process took
+	// the lock first, the creator may never get to sync it.
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		f.Close()
+		return nil, err
 	}
 	s := &FileClaimStore{f: f, blocks: map[string]struct{}{}, orders: map[string]struct{}{}}
 	s.sync = f.Sync

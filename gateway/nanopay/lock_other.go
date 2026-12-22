@@ -2,11 +2,17 @@
 
 package nanopay
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
-// lockFile is a no-op on platforms without flock or LockFileEx; there the
-// claims file must be used by a single gateway instance only.
-func lockFile(*os.File) error { return nil }
+// lockFile fails on platforms without flock or LockFileEx. Without a lock two
+// gateways sharing one claims file could both accept the same block, so the
+// file claim store refuses to open there (fail closed).
+func lockFile(*os.File) error {
+	return errors.New("file locking is not supported on this platform")
+}
 
 // syncDir fsyncs a directory so a newly created entry in it is durable.
 func syncDir(dir string) error {
