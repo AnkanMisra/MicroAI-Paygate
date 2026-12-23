@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -149,4 +150,50 @@ func TestNanoChallengeAndPaidRequest(t *testing.T) {
 	_, ok, recorder = paid()
 	require.False(t, ok)
 	require.Equal(t, http.StatusConflict, recorder.Code)
+}
+
+// A paid request whose AI call fails returns the provider error, and the
+// block stays spent: a retry with the same block and order is a replay. One
+// block buys one attempt, so a slow first request can never be served twice.
+func TestNanoProviderFailureSpendsTheBlockOnce(t *testing.T) {
+	payTo, payer, blocks := enableNanoForTest(t)
+	origProvider := aiProvider
+	t.Cleanup(func() { aiProvider = origProvider })
+	aiProvider = failingProvider{err: errors.New("provider down")}
+
+	offer := nanoChallengeOffer()
+	require.NotNil(t, offer)
+	blocks[nanoTestBlock] = map[string]any{
+		"block_account":   payer,
+		"amount":          offer.Amount,
+		"confirmed":       "true",
+		"subtype":         "send",
+		"local_timestamp": strconv.FormatInt(time.Now().Unix(), 10),
+		"contents": map[string]string{
+			"type":            "state",
+			"representative":  offer.Representative,
+			"link_as_account": payTo,
+		},
+	}
+
+	router := newSummarizeTestRouter()
+	send := func() map[string]string {
+		req := httptest.NewRequest(http.MethodPost, "/api/ai/summarize", strings.NewReader(`{"text":"hello"}`))
+		req.Header.Set("X-402-Nano-Block", nanoTestBlock)
+		req.Header.Set("X-402-Nano-Order", offer.OrderID)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		var body map[string]string
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		body["status"] = strconv.Itoa(w.Code)
+		return body
+	}
+
+	first := send()
+	require.Equal(t, "502", first["status"])
+	require.Equal(t, "upstream_unavailable", first["error"])
+
+	retry := send()
+	require.Equal(t, "409", retry["status"])
+	require.Equal(t, "nonce_already_used", retry["error"])
 }

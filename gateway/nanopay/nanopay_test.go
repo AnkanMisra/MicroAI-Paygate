@@ -248,7 +248,6 @@ func TestFileClaimStoreFsyncFailureKeepsClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
 	s.sync = func() error { return errors.New("injected fsync failure") }
 	if err := s.Claim(hashA, order1); err == nil {
 		t.Fatal("fsync failure not reported")
@@ -263,6 +262,27 @@ func TestFileClaimStoreFsyncFailureKeepsClaim(t *testing.T) {
 	// And the store fails closed until it is reopened.
 	if err := s.Claim(hashB, order2); err == nil {
 		t.Fatal("claim accepted after failed fsync")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Recovery is reopening: the file is read back and the store accepts new
+	// claims again, while the record written before the failed fsync still
+	// keeps that block and order spent, so the payment cannot pay twice.
+	s2, err := OpenFileClaimStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if err := s2.Claim(hashA, order2); !errors.Is(err, ErrAlreadyClaimed) {
+		t.Fatalf("block reusable after reopen: %v", err)
+	}
+	if err := s2.Claim(hashB, order1); !errors.Is(err, ErrAlreadyClaimed) {
+		t.Fatalf("order reusable after reopen: %v", err)
+	}
+	if err := s2.Claim(hashB, order2); err != nil {
+		t.Fatalf("fresh claim refused after reopen: %v", err)
 	}
 }
 

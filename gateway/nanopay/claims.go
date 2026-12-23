@@ -22,8 +22,11 @@ var ErrClaimsLocked = errors.New("nanopay: claims file is in use by another inst
 
 var blockHashPattern = regexp.MustCompile(`^[0-9A-F]{64}$`)
 
-// ClaimStore records which block paid which order. Claim must be atomic: it
-// either records both keys or returns an error and records nothing.
+// ClaimStore records which block paid which order. Claim either records both
+// keys and returns nil, or returns an error and the payment must not be
+// served. After an error the keys are recorded only when the store cannot
+// tell whether the record reached disk (a failed fsync): it then fails closed
+// and keeps the block and order spent, so one block can never pay twice.
 type ClaimStore interface {
 	Claim(blockHash, orderID string) error
 }
@@ -163,7 +166,7 @@ func (s *FileClaimStore) Claim(blockHash, orderID string) error {
 	s.blocks[blockHash] = struct{}{}
 	s.orders[orderID] = struct{}{}
 	if err := s.sync(); err != nil {
-		s.err = fmt.Errorf("nanopay: claims file fsync failed: %w", err)
+		s.err = fmt.Errorf("nanopay: claims file fsync failed (block %s, order %s kept spent): %w", blockHash, orderID, err)
 		return s.err
 	}
 	return nil

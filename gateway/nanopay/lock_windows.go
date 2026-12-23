@@ -36,5 +36,9 @@ func lockFile(f *os.File) error {
 }
 
 // syncDir is a no-op on Windows: a directory handle from os.Open cannot be
-// flushed there, and NTFS journals the new directory entry itself.
+// flushed there. NTFS journals metadata, but that is not documented as a
+// guarantee that a new file's directory entry survives a power loss before
+// the journal is written, so on Windows a crash right after the claims file
+// is first created could lose it. The gateway ships as a Linux container
+// (Dockerfile), where the directory is fsynced; README.md states the gap.
 func syncDir(string) error { return nil }

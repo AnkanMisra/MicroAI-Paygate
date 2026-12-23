@@ -100,6 +100,11 @@ func verifyNanoPaidRequest(c *gin.Context) (*verifiedPayment, bool) {
 		return nil, false
 	}
 	verificationTotal.WithLabelValues("success").Inc()
+	// The block is spent from here on, whatever happens to the request. Log
+	// it with the correlation id so an operator can match a later 5xx to the
+	// block that paid for it.
+	log.Printf("Nano payment claimed: correlation_id=%s block=%s order=%s payer=%s",
+		responseCorrelationID(c), payment.BlockHash, payment.OrderID, payment.Payer)
 	return &verifiedPayment{
 		PaymentContext: PaymentContext{
 			Recipient: payment.PayTo,
