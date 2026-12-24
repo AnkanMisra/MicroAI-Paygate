@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"runtime"
 	"time"
 
 	"gateway/nanopay"
@@ -26,12 +27,21 @@ const (
 
 var nanoVerifier *nanopay.Verifier
 
+// nanoGOOS is runtime.GOOS, a variable so tests can check the Windows refusal.
+var nanoGOOS = runtime.GOOS
+
 // initNanoPayment reads NANO_PAY_TO, NANO_PRICE_XNO, NANO_RPC_URL and
 // NANO_CLAIMS_FILE. All four are required once NANO_PAY_TO is set.
 func initNanoPayment() error {
 	payTo := os.Getenv("NANO_PAY_TO")
 	if payTo == "" {
 		return nil
+	}
+	if nanoGOOS == "windows" {
+		// The claims file's durability (directory fsync, file locking) has not
+		// been validated on Windows, so Nano stays off there rather than risk a
+		// replayable block after a crash.
+		return errors.New("NANO_PAY_TO is set, but Nano payments are disabled on Windows until claims-file durability is validated; run the gateway on Linux, for example with the Dockerfile")
 	}
 	var missing []string
 	for _, key := range []string{"NANO_PRICE_XNO", "NANO_RPC_URL", "NANO_CLAIMS_FILE"} {

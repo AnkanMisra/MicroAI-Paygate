@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -77,6 +78,25 @@ func TestNanoConfigRequiresEveryVariable(t *testing.T) {
 	t.Setenv("NANO_CLAIMS_FILE", filepath.Join(t.TempDir(), "c"))
 	require.Error(t, initNanoPayment())
 	require.Nil(t, nanoVerifier)
+}
+
+func TestNanoIsDisabledOnWindows(t *testing.T) {
+	nanoVerifier = nil
+	old := nanoGOOS
+	nanoGOOS = "windows"
+	t.Cleanup(func() { nanoGOOS = old })
+	payTo, _ := nanopay.EncodeAccount(bytes.Repeat([]byte{0x22}, 32))
+	claims := filepath.Join(t.TempDir(), "c")
+	t.Setenv("NANO_PAY_TO", payTo)
+	t.Setenv("NANO_PRICE_XNO", "0.001")
+	t.Setenv("NANO_RPC_URL", "https://node.example")
+	t.Setenv("NANO_CLAIMS_FILE", claims)
+	err := initNanoPayment()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Windows")
+	require.Nil(t, nanoVerifier)
+	_, statErr := os.Stat(claims)
+	require.True(t, os.IsNotExist(statErr), "no claims file is created on Windows")
 }
 
 func TestNanoChallengeAndPaidRequest(t *testing.T) {

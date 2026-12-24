@@ -17,7 +17,9 @@ COPY --from=builder /app/gateway /home/appuser/gateway
 # Copy OpenAPI spec for /docs and /openapi.yaml endpoints
 COPY --from=builder /app/openapi.yaml /home/appuser/openapi.yaml
 
-RUN chown -R appuser:appuser /home/appuser
+# Empty directory for NANO_CLAIMS_FILE; a volume mounted here starts out
+# owned by appuser, so the gateway can create and lock the claims file.
+RUN mkdir -p /home/appuser/data && chown -R appuser:appuser /home/appuser
 USER appuser
 EXPOSE 3000
 CMD ["./gateway"]

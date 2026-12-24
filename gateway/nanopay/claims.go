@@ -36,8 +36,8 @@ type ClaimStore interface {
 // returns. The file is read back on open, so a restart does not make an old
 // block spendable again.
 //
-// The store holds an exclusive lock on the file for its lifetime (flock on
-// Unix, LockFileEx on Windows), so a second store on the same file, in this
+// The store holds an exclusive flock on the file for its lifetime (Unix only;
+// it refuses to open on Windows and other platforms without flock), so a second store on the same file, in this
 // process or another gateway, fails to open with ErrClaimsLocked instead of
 // accepting the same block twice. Run one gateway per claims file.
 type FileClaimStore struct {
