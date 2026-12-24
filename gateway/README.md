@@ -111,6 +111,47 @@ Common optional variables:
 | `AI_REQUEST_TIMEOUT_SECONDS` | `30` | AI route timeout. |
 | `VERIFIER_TIMEOUT_SECONDS` | `2` | Verifier call timeout. |
 | `HEALTH_CHECK_TIMEOUT_SECONDS` | `2` | Health/readiness helper timeout. |
+| `NANO_PAY_TO` | unset (Nano off) | Optional. A checksummed `nano_` account. When set, 402 responses also carry a `nano` offer (`nano:mainnet`, scheme `exact`) and the other three `NANO_*` variables are required. |
+| `NANO_PRICE_XNO` | unset | Price per request in XNO, for example `0.001`. Converted to raw with integer math (1 XNO = 10^30 raw). |
+| `NANO_RPC_URL` | unset | Nano node RPC used for `block_info` reads. `https`, or plain `http` on loopback only. No key or seed is ever configured. |
+| `NANO_CLAIMS_FILE` | unset | Append-only file of spent `block -> order` claims, fsynced per claim and reloaded at start, so a paid block cannot be replayed after a restart. Run one active gateway per Nano payment configuration (see below): the gateway holds an exclusive lock on the file, so a second instance pointed at the same file fails to start, but the lock does not cover separate files. The file's directory is fsynced at open. In a container, put the file on a persistent, writable volume (see below). Nano is disabled on Windows: with `NANO_PAY_TO` set there, the gateway refuses to start until claims-file durability is validated on that platform. |
+
+### Optional Nano payments
+
+With `NANO_PAY_TO` set, an unpaid request's 402 body adds `nano: {scheme, network, asset, payTo, amount, orderId, representative}` beside `paymentContext`. The payer sends exactly `amount` raw to `payTo` in a state block whose representative is the given `representative`, which is `SHA-256("xno-binding/v1/rep|" + orderId + "|" + payTo + "|" + amount)` encoded as an account, so the signed block names the order it pays. The client retries with `X-402-Nano-Block: <block hash>` and `X-402-Nano-Order: <orderId>`. The gateway reads the block from `NANO_RPC_URL`, requires a confirmed send of the exact amount to `payTo` with that representative (and at most 15 minutes old), then records the block and order in `NANO_CLAIMS_FILE`; a second use of either returns `409 nonce_already_used`. One block buys one attempt: the claim is recorded before the AI call, so a provider error (`502`/`504`) or a failed fsync of the claims file does not free the block for a retry. After a failed fsync the gateway also refuses every new Nano claim (`502 verification_unavailable`) until it is restarted and the claims file is read back, because it can no longer tell what is on disk. Each claimed block is logged with the request's correlation id (and a failed fsync names the block in its error), so a refund for such a request is the operator's to send. The receipt records `token: XNO`, the raw amount, the payer account and the block hash as `nonce`. The verification code is in `nanopay/` and uses only the Go standard library.
+
+#### Claims file in a container
+
+The claims file is what stops a paid block from being spent twice, so it must outlive the container. A file on the container's own filesystem is lost when the container is recreated, and every block claimed before that becomes replayable (within its 15-minute window). In a container, put `NANO_CLAIMS_FILE` on a persistent volume that the gateway user (`appuser`, uid 1000) can write. The image creates `/home/appuser/data` owned by that user for this, so a named volume mounted there is writable:
+
+```bash
+docker run -v paygate-nano:/home/appuser/data \
+  -e NANO_CLAIMS_FILE=/home/appuser/data/nano-claims \
+  -e NANO_PAY_TO=nano_... -e NANO_PRICE_XNO=0.001 -e NANO_RPC_URL=https://your-nano-node.example/rpc \
+  ...
+```
+
+or, in `docker-compose.yml`, on the `gateway` service:
+
+```yaml
+    environment:
+      - NANO_PAY_TO=${NANO_PAY_TO:-}
+      - NANO_PRICE_XNO=${NANO_PRICE_XNO:-}
+      - NANO_RPC_URL=${NANO_RPC_URL:-}
+      - NANO_CLAIMS_FILE=/home/appuser/data/nano-claims
+    volumes:
+      - nano-claims:/home/appuser/data
+```
+
+and declare `nano-claims:` under the top-level `volumes:`. A host bind mount works too if the host directory is writable by uid 1000.
+
+#### One active gateway per Nano payment configuration
+
+The claims file is local to one gateway, so it only prevents replay within that gateway. Two gateways that accept the same `NANO_PAY_TO` and `NANO_PRICE_XNO` with separate claims files (separate volumes, separate hosts, or replicas behind a load balancer) would each accept the same paid block once. The file-backed claim store therefore supports exactly one active gateway per Nano payment configuration:
+
+- Do not scale a Nano-enabled gateway beyond one replica. To run more gateways, give each its own `NANO_PAY_TO` account.
+- During a deploy, stop the old gateway before the new one starts (Compose recreates containers that way; on Kubernetes use `replicas: 1` with `strategy: Recreate`; on Docker Swarm keep `update_config.order: stop-first`, the default). The new gateway reads the same claims file back at start.
+- Running several gateways on one payment configuration needs a shared, atomic claim store, which this file store is not.
 
 ## Local Development
 
