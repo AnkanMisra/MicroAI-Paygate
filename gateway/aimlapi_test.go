@@ -136,3 +136,39 @@ func TestActiveCacheModel_AIMLAPI(t *testing.T) {
 	t.Setenv("AI_PROVIDER", "")
 	require.Equal(t, "openrouter-model", activeCacheModel())
 }
+
+func TestHandleReadyz_AIMLAPIDegraded(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("AI_PROVIDER", "aimlapi")
+	t.Setenv("AIMLAPI_API_KEY", "test-key")
+	t.Setenv("RECEIPT_STORE", "memory")
+	t.Setenv("CACHE_ENABLED", "false")
+
+	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+		target, _ := url.Parse(srv.URL)
+
+		origVerifier := checkVerifierHealth
+		origClient := aimlapiHealthClient
+		checkVerifierHealth = func() string { return "ok" }
+		aimlapiHealthClient = ai.NewAIMLAPIHTTPClient(routeToServer{target: target})
+
+		r := gin.New()
+		r.GET("/readyz", handleReadyz)
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/readyz", nil)
+		r.ServeHTTP(w, req)
+
+		checkVerifierHealth = origVerifier
+		aimlapiHealthClient = origClient
+		srv.Close()
+
+		require.Equal(t, http.StatusServiceUnavailable, w.Code, "upstream status %d", status)
+		var response map[string]interface{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		checks := response["checks"].(map[string]interface{})
+		require.Equal(t, "degraded", checks["aimlapi"], "upstream status %d", status)
+	}
+}

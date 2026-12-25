@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 )
 
 const (
@@ -20,6 +21,10 @@ const (
 	AIMLAPIModelsURL = "https://" + AIMLAPIHost + "/v1/models"
 	// AIMLAPIDefaultModel is used when AIMLAPI_MODEL is not set.
 	AIMLAPIDefaultModel = "google/gemini-3.5-flash-lite"
+	// AIMLAPIMaxTokens caps each completion. The gateway only asks for a
+	// two-sentence summary, so this bounds per-request usage on the
+	// operator's account without truncating normal answers.
+	AIMLAPIMaxTokens = 512
 )
 
 var errAIMLAPIUntrustedHost = errors.New("aimlapi: refusing to send API key to a host other than " + AIMLAPIHost)
@@ -99,6 +104,7 @@ func (p *AIMLAPIProvider) Generate(ctx context.Context, text string) (string, er
 		"messages": []map[string]string{
 			{"role": "user", "content": prompt},
 		},
+		"max_tokens": AIMLAPIMaxTokens,
 	})
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewBuffer(reqBody))
@@ -125,8 +131,10 @@ func (p *AIMLAPIProvider) Generate(ctx context.Context, text string) (string, er
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBytes))
-		return "", fmt.Errorf("aimlapi returned status %d: %s", resp.StatusCode, string(body))
+		// Drain a bounded amount so the connection can be reused, but never
+		// surface the vendor body: it may echo request data or account details.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorResponseBytes))
+		return "", fmt.Errorf("aimlapi returned status %d", resp.StatusCode)
 	}
 
 	var result struct {
@@ -137,7 +145,10 @@ func (p *AIMLAPIProvider) Generate(ctx context.Context, text string) (string, er
 		} `json:"choices"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", fmt.Errorf("failed to decode AI response: %w", err)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", errors.New("failed to decode AI/ML API response")
 	}
 	if len(result.Choices) == 0 {
 		return "", fmt.Errorf("invalid response from AI provider: no choices")
@@ -145,6 +156,9 @@ func (p *AIMLAPIProvider) Generate(ctx context.Context, text string) (string, er
 	content := result.Choices[0].Message.Content
 	if content == nil {
 		return "", fmt.Errorf("invalid response from AI provider: missing content")
+	}
+	if strings.TrimSpace(*content) == "" {
+		return "", fmt.Errorf("invalid response from AI provider: empty content")
 	}
 
 	return *content, nil

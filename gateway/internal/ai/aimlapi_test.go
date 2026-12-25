@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // routeToServer delivers requests addressed to https://api.aimlapi.com to a
@@ -131,12 +132,15 @@ func TestAIMLAPIGenerate_SendsChatCompletion(t *testing.T) {
 	if gotBody["model"] != "test-model" {
 		t.Errorf("expected model 'test-model' in body, got %v", gotBody["model"])
 	}
+	if gotBody["max_tokens"] != float64(AIMLAPIMaxTokens) {
+		t.Errorf("expected max_tokens %d in body, got %v", AIMLAPIMaxTokens, gotBody["max_tokens"])
+	}
 }
 
 func TestAIMLAPIGenerate_ErrorStatus(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(strings.Repeat("x", 100000)))
+		_, _ = w.Write([]byte("vendor-secret-detail " + strings.Repeat("x", 100000)))
 	}))
 	defer srv.Close()
 
@@ -148,8 +152,74 @@ func TestAIMLAPIGenerate_ErrorStatus(t *testing.T) {
 	if !strings.Contains(err.Error(), "aimlapi returned status 401") {
 		t.Errorf("unexpected error: %v", err)
 	}
-	if len(err.Error()) > int(maxErrorResponseBytes)+200 {
-		t.Errorf("error message too long (%d bytes)", len(err.Error()))
+	if strings.Contains(err.Error(), "vendor-secret-detail") || strings.Contains(err.Error(), "xxx") {
+		t.Errorf("error must not include the vendor response body: %v", err)
+	}
+}
+
+func TestAIMLAPIGenerate_RateLimitAndServerErrors(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":{"message":"raw vendor text"}}`))
+		}))
+		p := newRoutedAIMLAPIProvider(t, srv)
+		_, err := p.Generate(context.Background(), "text")
+		srv.Close()
+		if err == nil {
+			t.Fatalf("status %d: expected error", status)
+		}
+		if !strings.Contains(err.Error(), "aimlapi returned status") || strings.Contains(err.Error(), "raw vendor text") {
+			t.Errorf("status %d: unexpected error %q", status, err)
+		}
+	}
+}
+
+func TestAIMLAPIGenerate_MalformedOrEmptyCompletions(t *testing.T) {
+	cases := map[string]string{
+		"invalid json":  `{"choices":[`,
+		"no choices":    `{"choices":[]}`,
+		"null content":  `{"choices":[{"message":{"content":null}}]}`,
+		"empty content": `{"choices":[{"message":{"content":"  \n "}}]}`,
+		"empty object":  `{}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			p := newRoutedAIMLAPIProvider(t, srv)
+			out, err := p.Generate(context.Background(), "text")
+			if err == nil {
+				t.Fatalf("expected error, got %q", out)
+			}
+		})
+	}
+}
+
+func TestAIMLAPIGenerate_ContextCanceledAndDeadline(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	p := newRoutedAIMLAPIProvider(t, srv)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := p.Generate(ctx, "text"); !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled: expected context.Canceled, got %v", err)
+	}
+
+	ctx, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := p.Generate(ctx, "text"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("deadline: expected context.DeadlineExceeded, got %v", err)
 	}
 }
 
