@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"gateway/internal/ai"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -101,16 +103,7 @@ func CacheMiddleware() gin.HandlerFunc {
 
 		// Generate Cache Key (include model to prevent cache collisions)
 		// Get the model from the active provider configuration
-		model := os.Getenv("OPENROUTER_MODEL")
-		if os.Getenv("AI_PROVIDER") == "ollama" {
-			model = os.Getenv("OLLAMA_MODEL")
-			if model == "" {
-				model = "llama2"
-			}
-		} else if model == "" {
-			model = "z-ai/glm-4.5-air:free"
-		}
-		cacheKey := getCacheKey(req.Text, model)
+		cacheKey := getCacheKey(req.Text, activeCacheModel())
 
 		// Check Cache
 		if cached, err := getFromCache(c.Request.Context(), cacheKey); err == nil {
@@ -181,6 +174,26 @@ func CacheMiddleware() gin.HandlerFunc {
 			}
 		}
 	}
+}
+
+// activeCacheModel returns the model configured for the active AI provider,
+// so cache entries never leak between providers or models.
+func activeCacheModel() string {
+	model := os.Getenv("OPENROUTER_MODEL")
+	if os.Getenv("AI_PROVIDER") == "ollama" {
+		model = os.Getenv("OLLAMA_MODEL")
+		if model == "" {
+			model = "llama2"
+		}
+	} else if os.Getenv("AI_PROVIDER") == "aimlapi" {
+		model = os.Getenv("AIMLAPI_MODEL")
+		if model == "" {
+			model = ai.AIMLAPIDefaultModel
+		}
+	} else if model == "" {
+		model = "z-ai/glm-4.5-air:free"
+	}
+	return model
 }
 
 func getCacheKey(text string, model string) string {

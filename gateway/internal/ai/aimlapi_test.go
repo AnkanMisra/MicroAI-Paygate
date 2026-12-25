@@ -1,0 +1,194 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// routeToServer delivers requests addressed to https://api.aimlapi.com to a
+// local test server, so the host checks see the real AI/ML API URL.
+type routeToServer struct {
+	target *url.URL
+}
+
+func (rt routeToServer) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != "api.aimlapi.com" {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	out := req.Clone(req.Context())
+	out.URL.Scheme = rt.target.Scheme
+	out.URL.Host = rt.target.Host
+	out.Host = rt.target.Host
+	return http.DefaultTransport.RoundTrip(out)
+}
+
+func newRoutedAIMLAPIProvider(t *testing.T, srv *httptest.Server) *AIMLAPIProvider {
+	t.Helper()
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &AIMLAPIProvider{
+		apiKey: "test-key",
+		model:  "test-model",
+		url:    AIMLAPIChatCompletionsURL,
+		client: NewAIMLAPIHTTPClient(routeToServer{target: target}),
+	}
+}
+
+func newForeignServer(t *testing.T, hits *int32, sawAuth *int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(hits, 1)
+		if r.Header.Get("Authorization") != "" {
+			atomic.AddInt32(sawAuth, 1)
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"leaked"}}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestNewProvider_AIMLAPI(t *testing.T) {
+	t.Setenv("AI_PROVIDER", "aimlapi")
+
+	provider, err := NewProvider()
+	if err != nil {
+		t.Fatalf("NewProvider() unexpected error: %v", err)
+	}
+	if _, ok := provider.(*AIMLAPIProvider); !ok {
+		t.Fatalf("NewProvider() returned %T, want *AIMLAPIProvider", provider)
+	}
+}
+
+func TestNewAIMLAPIProvider(t *testing.T) {
+	t.Setenv("AIMLAPI_API_KEY", "test-key")
+	t.Setenv("AIMLAPI_MODEL", "test-model")
+
+	provider := NewAIMLAPIProvider()
+
+	if provider.apiKey != "test-key" {
+		t.Errorf("expected apiKey 'test-key', got '%s'", provider.apiKey)
+	}
+	if provider.model != "test-model" {
+		t.Errorf("expected model 'test-model', got '%s'", provider.model)
+	}
+	if provider.url != "https://api.aimlapi.com/v1/chat/completions" {
+		t.Errorf("expected AI/ML API url, got '%s'", provider.url)
+	}
+}
+
+func TestNewAIMLAPIProvider_Defaults(t *testing.T) {
+	t.Setenv("AIMLAPI_API_KEY", "")
+	t.Setenv("AIMLAPI_MODEL", "")
+
+	provider := NewAIMLAPIProvider()
+
+	if provider.model != "google/gemini-3.5-flash-lite" {
+		t.Errorf("expected default model 'google/gemini-3.5-flash-lite', got '%s'", provider.model)
+	}
+	if provider.url != "https://api.aimlapi.com/v1/chat/completions" {
+		t.Errorf("expected default url, got '%s'", provider.url)
+	}
+}
+
+func TestAIMLAPIGenerate_SendsChatCompletion(t *testing.T) {
+	var gotAuth, gotHost, gotPath string
+	var gotBody map[string]interface{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotHost = r.Host
+		gotPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"short summary"}}]}`))
+	}))
+	defer srv.Close()
+
+	p := newRoutedAIMLAPIProvider(t, srv)
+	out, err := p.Generate(context.Background(), "some text")
+	if err != nil {
+		t.Fatalf("Generate() unexpected error: %v", err)
+	}
+	if out != "short summary" {
+		t.Errorf("expected 'short summary', got %q", out)
+	}
+	if gotAuth != "Bearer test-key" {
+		t.Errorf("expected bearer key on AI/ML API request, got %q", gotAuth)
+	}
+	if gotPath != "/v1/chat/completions" {
+		t.Errorf("expected /v1/chat/completions, got %q", gotPath)
+	}
+	if gotHost == "" {
+		t.Errorf("expected request to reach the routed server")
+	}
+	if gotBody["model"] != "test-model" {
+		t.Errorf("expected model 'test-model' in body, got %v", gotBody["model"])
+	}
+}
+
+func TestAIMLAPIGenerate_ErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(strings.Repeat("x", 100000)))
+	}))
+	defer srv.Close()
+
+	p := newRoutedAIMLAPIProvider(t, srv)
+	_, err := p.Generate(context.Background(), "text")
+	if err == nil {
+		t.Fatal("expected error on 401")
+	}
+	if !strings.Contains(err.Error(), "aimlapi returned status 401") {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if len(err.Error()) > int(maxErrorResponseBytes)+200 {
+		t.Errorf("error message too long (%d bytes)", len(err.Error()))
+	}
+}
+
+func TestAIMLAPIGenerate_RefusesForeignHost(t *testing.T) {
+	var hits, sawAuth int32
+	foreign := newForeignServer(t, &hits, &sawAuth)
+
+	for _, u := range []string{
+		foreign.URL + "/v1/chat/completions",
+		"http://api.aimlapi.com/v1/chat/completions",
+		"https://api.aimlapi.com.example.com/v1/chat/completions",
+		"https://evil.example.com/v1/chat/completions",
+	} {
+		p := &AIMLAPIProvider{apiKey: "test-key", model: "m", url: u, client: NewAIMLAPIHTTPClient(nil)}
+		_, err := p.Generate(context.Background(), "text")
+		if !errors.Is(err, errAIMLAPIUntrustedHost) {
+			t.Errorf("url %s: expected untrusted host error, got %v", u, err)
+		}
+	}
+	if hits != 0 || sawAuth != 0 {
+		t.Errorf("foreign host received %d requests (%d with Authorization)", hits, sawAuth)
+	}
+}
+
+func TestAIMLAPIGenerate_DoesNotFollowRedirectToForeignHost(t *testing.T) {
+	var hits, sawAuth int32
+	foreign := newForeignServer(t, &hits, &sawAuth)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, foreign.URL+"/v1/chat/completions", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	p := newRoutedAIMLAPIProvider(t, srv)
+	_, err := p.Generate(context.Background(), "text")
+	if !errors.Is(err, errAIMLAPIUntrustedHost) {
+		t.Errorf("expected untrusted host error on redirect, got %v", err)
+	}
+	if hits != 0 || sawAuth != 0 {
+		t.Errorf("redirect target received %d requests (%d with Authorization)", hits, sawAuth)
+	}
+}
