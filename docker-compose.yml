@@ -15,9 +15,12 @@ services:
       - CHAIN_ID=${CHAIN_ID:-84532}
       - METRICS_ENABLED=${METRICS_ENABLED:-true}
       - METRICS_PATH=${METRICS_PATH:-/metrics}
+      - AI_PROVIDER=${AI_PROVIDER:-openrouter}
       # Pass through from .env file
       - OPENROUTER_API_KEY
       - OPENROUTER_MODEL
+      - AIMLAPI_API_KEY
+      - AIMLAPI_MODEL
       - SERVER_WALLET_PRIVATE_KEY
       - RECIPIENT_ADDRESS
       - PAYMENT_AMOUNT

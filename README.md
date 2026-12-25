@@ -161,6 +161,8 @@ The Compose stack starts all services with Redis-backed receipts and verifier no
 docker compose up --build
 ```
 
+Compose passes `AI_PROVIDER` (default `openrouter`), `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `AIMLAPI_API_KEY` and `AIMLAPI_MODEL` from `.env` to the `gateway` service only. To use AI/ML API, set `AI_PROVIDER=aimlapi` and `AIMLAPI_API_KEY` in `.env`.
+
 ## API and SDK
 
 ### Gateway endpoints
