@@ -200,6 +200,8 @@ func TestCacheMiddlewareRecordsHitsAndMisses(t *testing.T) {
 
 	hitText := "cache hit metrics"
 	cachedBody := `{"result":"cached summary","cached_at":1700000000}`
+	t.Setenv("AI_PROVIDER", "openrouter")
+	t.Setenv("OPENROUTER_MODEL", "z-ai/glm-4.5-air:free")
 	cacheKey := getCacheKey(hitText, "openrouter", "z-ai/glm-4.5-air:free")
 	require.NoError(t, redisClient.Set(context.Background(), cacheKey, cachedBody, time.Hour).Err())
 
@@ -227,6 +229,8 @@ func TestCacheHitVerificationMetricRecordsInvalidResponses(t *testing.T) {
 
 	hitText := "cache hit invalid metrics"
 	cachedBody := `{"result":"cached summary","cached_at":1700000000}`
+	t.Setenv("AI_PROVIDER", "openrouter")
+	t.Setenv("OPENROUTER_MODEL", "z-ai/glm-4.5-air:free")
 	cacheKey := getCacheKey(hitText, "openrouter", "z-ai/glm-4.5-air:free")
 	require.NoError(t, redisClient.Set(context.Background(), cacheKey, cachedBody, time.Hour).Err())
 

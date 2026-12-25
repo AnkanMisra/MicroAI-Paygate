@@ -223,6 +223,41 @@ func TestAIMLAPIGenerate_ContextCanceledAndDeadline(t *testing.T) {
 	}
 }
 
+// A non-2xx response whose body stalls must still surface the context error
+// when the request is canceled or times out while the body is drained.
+func TestAIMLAPIGenerate_ContextErrorWhileDrainingErrorBody(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("partial"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	p := newRoutedAIMLAPIProvider(t, srv)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+	if _, err := p.Generate(ctx, "text"); !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled: expected context.Canceled, got %v", err)
+	}
+
+	ctx, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := p.Generate(ctx, "text"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("deadline: expected context.DeadlineExceeded, got %v", err)
+	}
+}
+
 func TestAIMLAPIGenerate_RefusesForeignHost(t *testing.T) {
 	var hits, sawAuth int32
 	foreign := newForeignServer(t, &hits, &sawAuth)

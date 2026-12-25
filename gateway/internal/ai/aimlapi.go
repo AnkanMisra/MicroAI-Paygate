@@ -134,6 +134,9 @@ func (p *AIMLAPIProvider) Generate(ctx context.Context, text string) (string, er
 		// Drain a bounded amount so the connection can be reused, but never
 		// surface the vendor body: it may echo request data or account details.
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorResponseBytes))
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", fmt.Errorf("aimlapi returned status %d", resp.StatusCode)
 	}
 
