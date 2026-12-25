@@ -200,7 +200,7 @@ func TestCacheMiddlewareRecordsHitsAndMisses(t *testing.T) {
 
 	hitText := "cache hit metrics"
 	cachedBody := `{"result":"cached summary","cached_at":1700000000}`
-	cacheKey := getCacheKey(hitText, "z-ai/glm-4.5-air:free")
+	cacheKey := getCacheKey(hitText, "openrouter", "z-ai/glm-4.5-air:free")
 	require.NoError(t, redisClient.Set(context.Background(), cacheKey, cachedBody, time.Hour).Err())
 
 	hitBefore := testutil.ToFloat64(cacheHits.WithLabelValues("/api/ai/summarize"))
@@ -227,7 +227,7 @@ func TestCacheHitVerificationMetricRecordsInvalidResponses(t *testing.T) {
 
 	hitText := "cache hit invalid metrics"
 	cachedBody := `{"result":"cached summary","cached_at":1700000000}`
-	cacheKey := getCacheKey(hitText, "z-ai/glm-4.5-air:free")
+	cacheKey := getCacheKey(hitText, "openrouter", "z-ai/glm-4.5-air:free")
 	require.NoError(t, redisClient.Set(context.Background(), cacheKey, cachedBody, time.Hour).Err())
 
 	before := testutil.ToFloat64(verificationTotal.WithLabelValues("invalid"))
@@ -238,4 +238,48 @@ func TestCacheHitVerificationMetricRecordsInvalidResponses(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, recorder.Code)
 	after := testutil.ToFloat64(verificationTotal.WithLabelValues("invalid"))
 	require.Equal(t, float64(1), after-before)
+}
+
+// An entry cached under one provider must not be served when another provider
+// is active with the same model ID, and a hit under the active provider still
+// goes through payment verification.
+func TestCacheMiddlewareSeparatesProvidersWithSameModel(t *testing.T) {
+	origClient := redisClient
+	redisServer := miniredis.RunT(t)
+	redisClient = redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
+	t.Cleanup(func() {
+		if redisClient != nil && redisClient != origClient {
+			_ = redisClient.Close()
+		}
+		redisClient = origClient
+	})
+
+	const sharedModel = "shared/model-id"
+	t.Setenv("AI_PROVIDER", "aimlapi")
+	t.Setenv("AIMLAPI_MODEL", sharedModel)
+	t.Setenv("OPENROUTER_MODEL", sharedModel)
+
+	withVerifierResponse(t, http.StatusOK, `{"is_valid":false,"recovered_address":null,"error":"bad signature"}`)
+	router := newCachedSummarizeTestRouter()
+
+	text := "cross provider cache text"
+	cachedBody := `{"result":"openrouter summary","cached_at":1700000000}`
+	require.NoError(t, redisClient.Set(context.Background(), getCacheKey(text, "openrouter", sharedModel), cachedBody, time.Hour).Err())
+
+	hitsBefore := testutil.ToFloat64(cacheHits.WithLabelValues("/api/ai/summarize"))
+	missesBefore := testutil.ToFloat64(cacheMisses.WithLabelValues("/api/ai/summarize"))
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, signedSummarizeRequest(`{"text":"`+text+`"}`))
+	require.Equal(t, http.StatusForbidden, recorder.Code)
+	require.NotContains(t, recorder.Body.String(), "openrouter summary")
+	require.Equal(t, float64(0), testutil.ToFloat64(cacheHits.WithLabelValues("/api/ai/summarize"))-hitsBefore)
+	require.Equal(t, float64(1), testutil.ToFloat64(cacheMisses.WithLabelValues("/api/ai/summarize"))-missesBefore)
+
+	require.NoError(t, redisClient.Set(context.Background(), getCacheKey(text, "aimlapi", sharedModel), `{"result":"aimlapi summary","cached_at":1700000000}`, time.Hour).Err())
+	hitsBefore = testutil.ToFloat64(cacheHits.WithLabelValues("/api/ai/summarize"))
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, signedSummarizeRequest(`{"text":"`+text+`"}`))
+	require.Equal(t, float64(1), testutil.ToFloat64(cacheHits.WithLabelValues("/api/ai/summarize"))-hitsBefore)
+	require.Equal(t, http.StatusForbidden, recorder.Code, "cache hit must still require a valid payment")
+	require.NotContains(t, recorder.Body.String(), "aimlapi summary")
 }

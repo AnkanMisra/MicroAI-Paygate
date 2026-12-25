@@ -101,9 +101,9 @@ func CacheMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		// Generate Cache Key (include model to prevent cache collisions)
-		// Get the model from the active provider configuration
-		cacheKey := getCacheKey(req.Text, activeCacheModel())
+		// Generate Cache Key (include provider and model to prevent cache collisions)
+		// Get the provider and model from the active provider configuration
+		cacheKey := getCacheKey(req.Text, activeCacheProvider(), activeCacheModel())
 
 		// Check Cache
 		if cached, err := getFromCache(c.Request.Context(), cacheKey); err == nil {
@@ -196,16 +196,29 @@ func activeCacheModel() string {
 	return model
 }
 
-func getCacheKey(text string, model string) string {
-	// IMPORTANT: This cache key ONLY includes text and model.
-	// Cache version v1 - if parameters change, increment version to invalidate old caches
+// activeCacheProvider returns the configured AI provider name, with the same
+// "openrouter" default as ai.NewProvider.
+func activeCacheProvider() string {
+	provider := os.Getenv("AI_PROVIDER")
+	if provider == "" {
+		provider = "openrouter"
+	}
+	return provider
+}
+
+func getCacheKey(text string, provider string, model string) string {
+	// IMPORTANT: This cache key ONLY includes text, provider and model.
+	// Cache version v2 - if parameters change, increment version to invalidate old caches
+	// v2 adds the provider and encodes the fields as a JSON array, so no
+	// combination of text/provider/model values can produce the same input.
 	// If the AI provider's Generate() method is modified to accept additional parameters
 	// (temperature, max_tokens, top_p, etc.), those MUST be added to
 	// this cache key to prevent incorrect cache hits.
 	// TODO: Consider accepting a struct with all OpenRouter parameters
-	const cacheVersion = "v1"
-	combined := cacheVersion + ":" + text + ":" + model
-	hash := sha256.Sum256([]byte(combined))
+	const cacheVersion = "v2"
+	// json.Marshal of a []string cannot fail.
+	combined, _ := json.Marshal([]string{cacheVersion, provider, model, text})
+	hash := sha256.Sum256(combined)
 	return "ai:summary:" + hex.EncodeToString(hash[:])
 }
 
