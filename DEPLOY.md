@@ -123,6 +123,8 @@ VERIFIER_TIMEOUT_SECONDS=60
 PORT=3000
 ```
 
+> **Optional AI/ML API provider:** OpenRouter is the default. To use AI/ML API instead, replace the two `OPENROUTER_*` lines with `AI_PROVIDER=aimlapi`, `AIMLAPI_API_KEY=<your-aimlapi-key>` and, optionally, `AIMLAPI_MODEL` (default `google/gemini-3.5-flash-lite`). See the [gateway README](gateway/README.md#optional-aiml-api-provider) for billing and readiness notes.
+
 > **Note:** the gateway validates `RECIPIENT_ADDRESS` at startup and rewrites it to the canonical EIP-55 form (`normalizeRecipientAddress` in `gateway/main.go`), so a lowercased address is fine. Before that normalization existed, a non-canonical address made the browser wallet reject signing with `bad address checksum`. An address that is not valid hex stops the gateway from starting.
 >
 > **CORS:** `ALLOWED_ORIGINS=*` is permissive; tighten it after web deploy in step 5.
