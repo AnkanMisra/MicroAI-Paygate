@@ -21,6 +21,10 @@ services:
       - OPENROUTER_MODEL
       - AIMLAPI_API_KEY
       - AIMLAPI_MODEL
+      # With AI_PROVIDER=ollama under Compose, point OLLAMA_URL at a host the
+      # container can reach (e.g. http://host.docker.internal:11434).
+      - OLLAMA_URL
+      - OLLAMA_MODEL
       - SERVER_WALLET_PRIVATE_KEY
       - RECIPIENT_ADDRESS
       - PAYMENT_AMOUNT
