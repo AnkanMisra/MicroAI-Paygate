@@ -47,7 +47,7 @@ Try the Base Sepolia demo at **[microai-paygate.vercel.app](https://microai-payg
 - **Signed receipts** — the gateway signs request and response hashes and supports receipt lookup by ID.
 - **Operational controls** — timeouts, CORS, rate limits, optional response caching, health checks, and Prometheus metrics are built in.
 - **Two client paths** — use the browser wallet flow or the repo-local TypeScript SDK.
-- **Two AI providers** — OpenRouter is the default; Ollama is available for local experiments.
+- **Three AI providers** — OpenRouter is the default; Ollama is available for local experiments, and AI/ML API as a hosted alternative.
 
 ## How it works
 
@@ -161,6 +161,8 @@ The Compose stack starts all services with Redis-backed receipts and verifier no
 docker compose up --build
 ```
 
+Compose passes `AI_PROVIDER` (default `openrouter`), `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `AIMLAPI_API_KEY` and `AIMLAPI_MODEL` from `.env` to the `gateway` service only. To use AI/ML API, set `AI_PROVIDER=aimlapi` and `AIMLAPI_API_KEY` in `.env`.
+
 ## API and SDK
 
 ### Gateway endpoints
@@ -225,8 +227,9 @@ The full local template is [`.env.example`](.env.example); production placeholde
 
 | Variable | Purpose |
 | --- | --- |
-| `AI_PROVIDER` | `openrouter` by default or `ollama` for a local provider. |
+| `AI_PROVIDER` | `openrouter` by default, `ollama` for a local provider, or `aimlapi` for AI/ML API. |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | OpenRouter credentials and model selection. |
+| `AIMLAPI_API_KEY`, `AIMLAPI_MODEL` | AI/ML API credentials and model selection when `AI_PROVIDER=aimlapi`. |
 | `SERVER_WALLET_PRIVATE_KEY` | Signs gateway receipts; keep it secret and unfunded in demos. |
 | `RECIPIENT_ADDRESS`, `PAYMENT_AMOUNT` | Values embedded in payment contexts. |
 | `CHAIN_ID`, `EXPECTED_CHAIN_ID` | Gateway and verifier chain IDs; these must match. |
