@@ -80,7 +80,9 @@ func withCachedSummary(t *testing.T, text string) {
 	})
 	require.NoError(t, err)
 
-	cacheKey := getCacheKey(text, "z-ai/glm-4.5-air:free")
+	t.Setenv("AI_PROVIDER", "openrouter")
+	t.Setenv("OPENROUTER_MODEL", "z-ai/glm-4.5-air:free")
+	cacheKey := getCacheKey(text, "openrouter", "z-ai/glm-4.5-air:free")
 	require.NoError(t, redisClient.Set(context.Background(), cacheKey, cachedBody, time.Hour).Err())
 }
 

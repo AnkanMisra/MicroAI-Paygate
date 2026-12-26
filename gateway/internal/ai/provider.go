@@ -13,7 +13,7 @@ type Provider interface {
 }
 
 // NewProvider creates an AI provider based on the AI_PROVIDER environment variable
-// Supported providers: "openrouter" (default), "ollama"
+// Supported providers: "openrouter" (default), "ollama", "aimlapi"
 func NewProvider() (Provider, error) {
 	providerType := os.Getenv("AI_PROVIDER")
 	if providerType == "" {
@@ -25,6 +25,8 @@ func NewProvider() (Provider, error) {
 		return NewOpenRouterProvider(), nil
 	case "ollama":
 		return NewOllamaProvider(), nil
+	case "aimlapi":
+		return NewAIMLAPIProvider(), nil
 	default:
 		return nil, fmt.Errorf("unsupported AI provider: %s", providerType)
 	}

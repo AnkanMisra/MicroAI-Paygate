@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"gateway/internal/ai"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -99,18 +101,9 @@ func CacheMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		// Generate Cache Key (include model to prevent cache collisions)
-		// Get the model from the active provider configuration
-		model := os.Getenv("OPENROUTER_MODEL")
-		if os.Getenv("AI_PROVIDER") == "ollama" {
-			model = os.Getenv("OLLAMA_MODEL")
-			if model == "" {
-				model = "llama2"
-			}
-		} else if model == "" {
-			model = "z-ai/glm-4.5-air:free"
-		}
-		cacheKey := getCacheKey(req.Text, model)
+		// Generate Cache Key (include provider and model to prevent cache collisions)
+		// Get the provider and model from the active provider configuration
+		cacheKey := getCacheKey(req.Text, activeCacheProvider(), activeCacheModel())
 
 		// Check Cache
 		if cached, err := getFromCache(c.Request.Context(), cacheKey); err == nil {
@@ -183,16 +176,49 @@ func CacheMiddleware() gin.HandlerFunc {
 	}
 }
 
-func getCacheKey(text string, model string) string {
-	// IMPORTANT: This cache key ONLY includes text and model.
-	// Cache version v1 - if parameters change, increment version to invalidate old caches
+// activeCacheModel returns the model configured for the active AI provider,
+// so cache entries never leak between providers or models.
+func activeCacheModel() string {
+	model := os.Getenv("OPENROUTER_MODEL")
+	if os.Getenv("AI_PROVIDER") == "ollama" {
+		model = os.Getenv("OLLAMA_MODEL")
+		if model == "" {
+			model = "llama2"
+		}
+	} else if os.Getenv("AI_PROVIDER") == "aimlapi" {
+		model = os.Getenv("AIMLAPI_MODEL")
+		if model == "" {
+			model = ai.AIMLAPIDefaultModel
+		}
+	} else if model == "" {
+		model = "z-ai/glm-4.5-air:free"
+	}
+	return model
+}
+
+// activeCacheProvider returns the configured AI provider name, with the same
+// "openrouter" default as ai.NewProvider.
+func activeCacheProvider() string {
+	provider := os.Getenv("AI_PROVIDER")
+	if provider == "" {
+		provider = "openrouter"
+	}
+	return provider
+}
+
+func getCacheKey(text string, provider string, model string) string {
+	// IMPORTANT: This cache key ONLY includes text, provider and model.
+	// Cache version v2 - if parameters change, increment version to invalidate old caches
+	// v2 adds the provider and encodes the fields as a JSON array, so no
+	// combination of text/provider/model values can produce the same input.
 	// If the AI provider's Generate() method is modified to accept additional parameters
 	// (temperature, max_tokens, top_p, etc.), those MUST be added to
 	// this cache key to prevent incorrect cache hits.
 	// TODO: Consider accepting a struct with all OpenRouter parameters
-	const cacheVersion = "v1"
-	combined := cacheVersion + ":" + text + ":" + model
-	hash := sha256.Sum256([]byte(combined))
+	const cacheVersion = "v2"
+	// json.Marshal of a []string cannot fail.
+	combined, _ := json.Marshal([]string{cacheVersion, provider, model, text})
+	hash := sha256.Sum256(combined)
 	return "ai:summary:" + hex.EncodeToString(hash[:])
 }
 

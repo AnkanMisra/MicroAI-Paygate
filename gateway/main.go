@@ -78,6 +78,9 @@ func validateConfig() error {
 	if providerType == "" || providerType == "openrouter" {
 		required = append(required, "OPENROUTER_API_KEY")
 	}
+	if providerType == "aimlapi" {
+		required = append(required, "AIMLAPI_API_KEY")
+	}
 
 	if err := validateReceiptStoreMode(); err != nil {
 		return err
@@ -247,8 +250,11 @@ func main() {
 		fmt.Printf("    - Port: %s\n", port)
 	}
 	modelKey := "OPENROUTER_MODEL"
-	if providerType == "ollama" {
+	switch providerType {
+	case "ollama":
 		modelKey = "OLLAMA_MODEL"
+	case "aimlapi":
+		modelKey = "AIMLAPI_MODEL"
 	}
 	if model := os.Getenv(modelKey); model != "" {
 		fmt.Printf("    - %s: %s\n", modelKey, model)
@@ -1016,6 +1022,9 @@ func handleReadyz(c *gin.Context) {
 	case "ollama":
 		aiStatus = checkOllamaHealth()
 		checks["ollama"] = aiStatus
+	case "aimlapi":
+		aiStatus = checkAIMLAPIHealth()
+		checks["aimlapi"] = aiStatus
 	}
 	checks["ai_provider"] = gin.H{
 		"provider": providerType,
@@ -1113,6 +1122,43 @@ var checkOllamaHealth = func() string {
 		return "unreachable"
 	}
 	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "unreachable"
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "degraded"
+	}
+	return "ok"
+}
+
+// aimlapiHealthClient only talks to https://api.aimlapi.com; tests swap its
+// transport to point at a local server.
+var aimlapiHealthClient = ai.NewAIMLAPIHTTPClient(nil)
+
+// checkAIMLAPIHealth checks the availability of AI/ML API by listing models
+// with HEALTH_CHECK_TIMEOUT_SECONDS.
+// Returns:
+// - "ok": API is reachable (200 OK)
+// - "unconfigured": AIMLAPI_API_KEY is not set
+// - "degraded": API is reachable but returned non-200 status
+// - "unreachable": API could not be contacted
+var checkAIMLAPIHealth = func() string {
+	apiKey := os.Getenv("AIMLAPI_API_KEY")
+	if apiKey == "" {
+		return "unconfigured"
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), getHealthCheckTimeout())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ai.AIMLAPIModelsURL, nil)
+	if err != nil {
+		return "unreachable"
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := aimlapiHealthClient.Do(req)
 	if err != nil {
 		return "unreachable"
 	}
