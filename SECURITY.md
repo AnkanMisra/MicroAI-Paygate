@@ -72,7 +72,7 @@ Good-faith research is welcome when it:
 
 Never share:
 
-- OpenRouter API keys.
+- AI provider API keys.
 - Server wallet private keys.
 - Wallet seed phrases.
 - Upstash Redis URLs or passwords.

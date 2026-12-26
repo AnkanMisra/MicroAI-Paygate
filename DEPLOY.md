@@ -1,13 +1,13 @@
 # Deployment
 
-Free-tier deployment of MicroAI Paygate across three platforms. Total recurring cost: **$0**. No credit card required.
+Example free-tier deployment of MicroAI Paygate across three platforms. Confirm current hosting limits and AI provider costs before deploying; paid model usage is billed separately.
 
 ## Topology
 
 | Service | Host | Plan | Notes |
 | --- | --- | --- | --- |
-| `verifier/` (Rust) | Render Web Service | Free | Public over HTTPS; stateless EIP-712 recovery |
-| `gateway/` (Go) | Render Web Service | Free | Public; calls verifier and OpenRouter, talks to Redis |
+| `verifier/` (Rust) | Render Web Service | Free | Public over HTTPS in demo; EIP-712 recovery and Redis nonce claims |
+| `gateway/` (Go) | Render Web Service | Free | Public; calls verifier and the configured AI provider, talks to Redis |
 | `web/` (Next.js) | Vercel | Hobby | Built from `web/` subdirectory |
 | Redis | Upstash | Free | Receipt store + nonce replay protection |
 
@@ -24,9 +24,9 @@ You'll need accounts on:
 
 And these values in hand:
 
-- `OPENROUTER_API_KEY` from OpenRouter
+- `OPENROUTER_API_KEY` for the default provider, or `AIMLAPI_API_KEY` if selecting AI/ML API
 - `SERVER_WALLET_PRIVATE_KEY` — any 64-hex private key (demo only, never holds real funds)
-- `RECIPIENT_ADDRESS` — the address that should receive payments. It is independent of `SERVER_WALLET_PRIVATE_KEY` (which only signs receipts); any valid address works
+- `RECIPIENT_ADDRESS` — the EVM recipient advertised in signed payment contexts. It is independent of `SERVER_WALLET_PRIVATE_KEY` (which signs receipts); this flow does not transfer funds
 - `REDIS_URL` from Upstash (format: `rediss://default:...@...upstash.io:6379`)
 
 Optional but recommended CLIs:
@@ -52,7 +52,7 @@ redis-cli -u 'rediss://default:...@...upstash.io:6379' PING   # should print PON
 
 ## 2. Deploy the Verifier on Render
 
-The verifier is stateless EIP-712 signature recovery. Public on Render's free tier — acceptable because it exposes no secrets and only does cryptographic recovery on caller-supplied inputs.
+The verifier performs EIP-712 signature recovery and records nonce claims in Redis. Keep it private where feasible; the public free-tier demo accepts caller-supplied verification requests and should not be treated as a production trust boundary.
 
 1. Render dashboard → **New +** → **Web Service** → connect `AnkanMisra/MicroAI-Paygate`.
 2. Configure:
@@ -104,7 +104,7 @@ curl https://<verifier-app>.onrender.com/health
 | Dockerfile Path | `gateway/Dockerfile` |
 | Health Check Path | `/healthz` (note the trailing `z` — differs from the verifier) |
 
-3. Environment variables. Use Render's **"Add from .env"** button and paste the block below, then fill in the four `<...>` placeholders with real values:
+3. Environment variables. Use Render's **"Add from .env"** button and paste the block below, then replace the `<...>` placeholders with your own values:
 
 ```env
 OPENROUTER_API_KEY=<your-openrouter-key>
@@ -117,8 +117,8 @@ VERIFIER_URL=https://<verifier-app>.onrender.com
 CHAIN_ID=84532
 EXPECTED_CHAIN_ID=84532
 PAYMENT_AMOUNT=0.001
-ALLOWED_ORIGINS=*
-TRUSTED_PROXIES=0.0.0.0/0
+ALLOWED_ORIGINS=https://<your-vercel-app>.vercel.app
+TRUSTED_PROXIES=
 VERIFIER_TIMEOUT_SECONDS=60
 PORT=3000
 ```
@@ -127,7 +127,7 @@ PORT=3000
 
 > **Note:** the gateway validates `RECIPIENT_ADDRESS` at startup and rewrites it to the canonical EIP-55 form (`normalizeRecipientAddress` in `gateway/main.go`), so a lowercased address is fine. Before that normalization existed, a non-canonical address made the browser wallet reject signing with `bad address checksum`. An address that is not valid hex stops the gateway from starting.
 >
-> **CORS:** `ALLOWED_ORIGINS=*` is permissive; tighten it after web deploy in step 5.
+> **CORS and proxies:** Use an exact frontend origin (the gateway rejects wildcard entries). Replace the placeholder after the web deploy. Leave `TRUSTED_PROXIES` empty unless you know the platform’s trusted proxy CIDRs; never trust every client address.
 >
 > **Verifier timeout:** the default `2s` is too short for Render free-tier cold-starts. `60s` lets the verifier wake up during the first signed request.
 
@@ -177,7 +177,7 @@ Phase 1 analytics is privacy-scoped to funnel metadata only. The web app does **
 
 ## 5. Tighten Gateway CORS
 
-Go back to the gateway service on Render → **Environment** → update `ALLOWED_ORIGINS` from `*` to your exact Vercel domain:
+Go back to the gateway service on Render → **Environment** → confirm `ALLOWED_ORIGINS` matches your exact Vercel domain:
 
 ```
 ALLOWED_ORIGINS=https://<your-vercel-app>.vercel.app
@@ -203,8 +203,8 @@ curl -sI -X OPTIONS \
 4. Paste a paragraph of text into the form.
 5. Click **Sign & Summarize**.
 6. Wallet pops up — sign the EIP-712 typed-data payment context.
-7. Wait for: verifier validates → gateway calls OpenRouter → receipt is signed and returned.
-8. The receipt panel shows: summary text, signed receipt JSON, and a client-side signature verification badge.
+7. Wait for: verifier validates → gateway calls the selected provider → receipt is signed and returned.
+8. The receipt panel shows: summary text, signed receipt JSON, and a client-side signature verification badge (signature consistency with the embedded key, not separate gateway identity verification).
 
 If any step errors, check Render service logs for the gateway and verifier — both are visible from the Render dashboard.
 
@@ -248,8 +248,8 @@ vercel env rm  NEXT_PUBLIC_FOO production
 
 - `.env.production.example` and committed `*.yaml` files contain placeholders only.
 - Real values belong only in Render service env vars and Vercel project env vars.
-- Never commit OpenRouter keys, private keys, Upstash URLs, or wallet material.
-- Audit `.env*` files before any push: they should appear in `.gitignore`.
+- Never commit AI provider keys, private keys, Upstash URLs, or wallet material.
+- Audit local `.env` files before any push; only placeholder templates should be tracked.
 
 ## Alternative platforms
 
@@ -258,4 +258,4 @@ If you'd rather pay for always-on hosting:
 - **Fly.io** — requires a card on file but the same architecture maps cleanly (private networking between gateway and verifier via `.internal` DNS).
 - **Railway**, **Koyeb**, **Hugging Face Spaces** — all support Docker. Refer to each platform's docs.
 
-This guide is opinionated toward Render + Vercel + Upstash because that combination is genuinely zero-cost-zero-card and produces resume-credible URLs.
+This guide uses Render + Vercel + Upstash for a small reference deployment; check the current platform and provider terms before enabling production traffic.

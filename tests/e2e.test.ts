@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeAll } from "bun:test";
+import { describe, it, expect } from "bun:test";
+import { MOCK_SUMMARY } from "./mock-upstream";
 import { ethers } from "ethers";
 
-const GATEWAY_URL = "http://localhost:3000";
-const VERIFIER_URL = "http://localhost:3002";
+const GATEWAY_URL = "http://127.0.0.1:3000";
+const OFFLINE = process.env.PAYGATE_E2E_OFFLINE === "1";
 
 // Mock wallet for testing
 const PRIVATE_KEY = "0x0123456789012345678901234567890123456789012345678901234567890123";
@@ -36,6 +37,16 @@ async function signPaymentContext(paymentContext: any) {
 }
 
 describe("MicroAI Paygate E2E Flow", () => {
+  it.skipIf(!OFFLINE)("reports the local provider and verifier ready", async () => {
+    const res = await fetch(`${GATEWAY_URL}/readyz`);
+    expect(res.status).toBe(200);
+    const data = await res.json() as { ready: boolean; checks: { ai_provider: { provider: string; status: string }; verifier: string; redis: string } };
+    expect(data.ready).toBe(true);
+    expect(data.checks.ai_provider).toEqual({ provider: "openrouter", status: "ok" });
+    expect(data.checks.verifier).toBe("ok");
+    expect(data.checks.redis).toBe("disabled");
+  });
+
   it("should return 402 Payment Required initially", async () => {
     const res = await fetch(`${GATEWAY_URL}/api/ai/summarize`, {
       method: "POST",
@@ -51,12 +62,14 @@ describe("MicroAI Paygate E2E Flow", () => {
   });
 
   it("should accept a valid signature and return result", async () => {
+    const requestBody = JSON.stringify({ text: "This is a test text to summarize." });
     // 1. Get Nonce
     const initRes = await fetch(`${GATEWAY_URL}/api/ai/summarize`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Hello world" }),
+      body: requestBody,
     });
+    expect(initRes.status).toBe(402);
     const initData = await initRes.json() as any;
     const { paymentContext } = initData;
 
@@ -72,34 +85,47 @@ describe("MicroAI Paygate E2E Flow", () => {
         "X-402-Nonce": paymentContext.nonce,
         "X-402-Timestamp": paymentContext.timestamp.toString(),
       },
-      body: JSON.stringify({ text: "This is a test text to summarize." }),
+      body: requestBody,
     });
 
-    // Note: It might fail if OpenRouter credentials are missing/invalid, but we expect at least not 402/403.
-    // If 502 with upstream_unavailable, it means verification passed and only the AI provider failed.
-    if (res.status === 502) {
-        const text = await res.text();
-        if (text.includes("upstream_unavailable")) {
-            expect(true).toBe(true); 
-            return;
-        }
+    // Only optional live runs may accept a sanitized upstream failure.
+    // The deterministic offline run must return a successful result and receipt.
+    if (!OFFLINE && (res.status === 502 || res.status === 504)) {
+      const data = await res.json() as { error: string };
+      expect(data.error).toBe(res.status === 502 ? "upstream_unavailable" : "upstream_timeout");
+      return;
     }
 
     expect(res.status).toBe(200);
-    const data = await res.json() as any;
-    expect(data.result).toBeDefined();
+    const responseBody = await res.text();
+    const data = JSON.parse(responseBody) as { result: string };
+    expect(typeof data.result).toBe("string");
+    if (OFFLINE) expect(data.result).toBe(MOCK_SUMMARY);
+    const receiptHeader = res.headers.get("X-402-Receipt");
+    expect(receiptHeader).toBeTruthy();
+    const signed = JSON.parse(atob(receiptHeader!));
+    expect(signed.receipt.payment.nonce).toBe(paymentContext.nonce);
+    expect(signed.receipt.service.request_hash).toBe(`sha256:${ethers.sha256(ethers.toUtf8Bytes(requestBody)).slice(2)}`);
+    expect(signed.receipt.service.response_hash).toBe(`sha256:${ethers.sha256(ethers.toUtf8Bytes(responseBody)).slice(2)}`);
+    const lookup = await fetch(`${GATEWAY_URL}/api/receipts/${signed.receipt.id}`);
+    expect(lookup.status).toBe(200);
+    const stored = await lookup.json() as { receipt: unknown; signature: string; server_public_key: string };
+    expect(stored.receipt).toEqual(signed.receipt);
+    expect(stored.signature).toBe(signed.signature);
+    expect(stored.server_public_key).toBe(signed.server_public_key);
   }, 30000);
 
   it("should reject replayed signed payment context", async () => {
+    const body = JSON.stringify({ text: "Replay protection test text." });
     const initRes = await fetch(`${GATEWAY_URL}/api/ai/summarize`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Replay setup" }),
+      body,
     });
+    expect(initRes.status).toBe(402);
     const initData = await initRes.json() as any;
     const { paymentContext } = initData;
     const signature = await signPaymentContext(paymentContext);
-    const body = JSON.stringify({ text: "Replay protection test text." });
     const headers = {
       "Content-Type": "application/json",
       "X-402-Signature": signature,
@@ -113,12 +139,17 @@ describe("MicroAI Paygate E2E Flow", () => {
       body,
     });
 
-    if (first.status === 504) {
+    if (OFFLINE) {
+      expect(first.status).toBe(200);
+    } else if (first.status === 504) {
       const text = await first.text();
       if (!text.includes("upstream_timeout")) {
         throw new Error(`expected upstream_timeout for 504, got ${text}`);
       }
-    } else if (first.status !== 200 && first.status !== 502) {
+    } else if (first.status === 502) {
+      const data = await first.json() as { error: string };
+      expect(data.error).toBe("upstream_unavailable");
+    } else if (first.status !== 200) {
       throw new Error(`expected first signed request to pass verification, got ${first.status}: ${await first.text()}`);
     }
 

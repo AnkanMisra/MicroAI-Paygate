@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add opt-in AI/ML API support alongside OpenRouter and Ollama, provider-isolated cache keys, and provider-specific readiness checks.
+- Add optional Nano exact payments with confirmed block verification and durable single-gateway claims storage.
+- Run the end-to-end suite against a deterministic local upstream in CI without provider credentials.
+
 - Refresh public contributor documentation for the current Go gateway, Rust verifier, Next.js web, Redis receipt/cache, and Render/Vercel/Upstash deployment-prep architecture.
 - Add the private `@microai/paygate-sdk` TypeScript package for 402 challenge handling, EIP-712 signing, signed retries, receipt decoding, and trusted-key receipt verification.
 - Add the MDX-backed website docs experience under `/docs`, covering quickstart, SDK usage, API, protocol, architecture, operations, and security limits.

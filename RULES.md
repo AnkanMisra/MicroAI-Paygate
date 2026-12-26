@@ -36,7 +36,7 @@ These guidelines keep the project maintainable and secure.
 - Note breaking changes clearly in PR descriptions.
 
 ## Testing
-- Run relevant test suites before PRs: gateway `go test`, verifier `cargo test`, E2E `bun run test:e2e` when applicable.
+- Run relevant test suites before PRs: gateway `go test`, verifier `cargo test`, E2E `PAYGATE_E2E_OFFLINE=1 bun run test:e2e` when applicable.
 - Avoid merging code with failing tests unless marked and explained.
 
 ## Operations

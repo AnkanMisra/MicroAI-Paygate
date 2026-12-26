@@ -31,6 +31,9 @@ on:
       - 'tsconfig.json'
       - '.github/workflows/e2e.yml'
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -39,49 +42,30 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     env:
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'z-ai/glm-4.5-air:free' }}
-      RECEIPT_STORE: memory
-      CACHE_ENABLED: "false"
+      PAYGATE_E2E_OFFLINE: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Check OpenRouter key
-        run: |
-          if [ -z "$OPENROUTER_API_KEY" ]; then
-            echo "OPENROUTER_API_KEY not set; skipping E2E."
-            exit 0
-          fi
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        if: env.OPENROUTER_API_KEY != ''
         uses: actions/setup-go@v7
         with:
           go-version: '1.24.x'
+          cache-dependency-path: gateway/go.sum
 
       - name: Set up Rust
-        if: env.OPENROUTER_API_KEY != ''
         uses: dtolnay/rust-toolchain@stable
 
       - name: Set up Bun
-        if: env.OPENROUTER_API_KEY != ''
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.3.13'
 
       - name: Install JS deps
-        if: env.OPENROUTER_API_KEY != ''
-        run: bun install
+        run: bun install --frozen-lockfile
 
-      - name: Prep Go/Rust deps
-        if: env.OPENROUTER_API_KEY != ''
-        run: |
-          go mod download
-          cargo fetch
-
-      - name: Run E2E (requires API key)
-        if: env.OPENROUTER_API_KEY != ''
-        run: |
-          chmod +x ./run_e2e.sh
-          timeout 150 ./run_e2e.sh
+      - name: Run E2E with local mock upstream
+        run: ./run_e2e.sh
+        timeout-minutes: 15

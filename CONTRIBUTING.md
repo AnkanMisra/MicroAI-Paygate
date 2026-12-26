@@ -80,7 +80,7 @@ Use Docker Compose when you want Redis-backed receipts locally:
 
 ```bash
 cp .env.example .env
-docker-compose up --build
+docker compose up --build
 ```
 
 Inside Compose, use service names instead of localhost:
@@ -114,7 +114,7 @@ git checkout -b feat/web-receipt-viewer
 - New pull requests are auto-labeled from changed paths, for example `go`, `rust`, `TypeScript`, `documentation`, and workflow-related labels.
 - PR path labels stay in sync with the current diff when files are added or removed from the branch.
 - Comment `/claim` on an unassigned issue to ask the bot to assign it to you. Writing "assign me" in a new issue body also triggers self-assignment when the issue is still unassigned.
-- After a pull request is approved and its required checks are passing, maintainer `AnkanMisra` merges it by posting an exact `/merge` comment on the pull request. The bot revalidates the approved head commit, review threads, branch freshness, CodeQL, applicable CI, and Vercel before squash-merging.
+- After a normal pull request is approved and its required checks are passing, maintainer `AnkanMisra` merges it by posting an exact `/merge` comment. The bot revalidates the approved head commit, review threads, branch freshness, CodeQL, applicable CI, and Vercel before squash-merging. Changes to workflows or the merge-command script require manual merge after review.
 - Inactive issues and pull requests are marked stale after 45 days and closed 7 days later unless they have an assignee or exempt labels.
 - Automation is intentionally conservative. Maintainers may adjust labels manually when the bot guesses wrong.
 
@@ -128,7 +128,7 @@ Run the checks for the area you touched. When a change crosses services, run eve
 | `verifier/**` | `cd verifier && cargo fmt -- --check && cargo clippy -- -D warnings && cargo test` |
 | `web/**` | `cd web && bun run lint && bun run typecheck && bun run test:unit && bun run build` |
 | `sdk/typescript/**` | `cd sdk/typescript && bun run typecheck && bun run test` |
-| `tests/**` or x402 flow | `RECEIPT_STORE=memory VERIFIER_NONCE_STORE=memory CACHE_ENABLED=false bun run test:e2e` when `OPENROUTER_API_KEY` is available |
+| `tests/**` or x402 flow | `PAYGATE_E2E_OFFLINE=1 bun run test:e2e` (no real API key) |
 | `gateway/openapi.yaml` | YAML parse plus compare against gateway routes |
 | `.github/workflows/**` | YAML parse and explain which paths trigger checks |
 | Docker/Compose/deploy docs | Validate YAML/TOML where practical and do not run real deploy commands unless maintainers explicitly approve |
@@ -199,7 +199,7 @@ If you change a public gateway endpoint, update `gateway/openapi.yaml` in the sa
 
 If you copied `.env.example`, explicitly override `RECEIPT_STORE` and `VERIFIER_NONCE_STORE` to `memory` when testing without Redis.
 
-The default OpenRouter path still requires `OPENROUTER_API_KEY` for gateway startup. If a signed request returns `502 upstream_unavailable` or `504 upstream_timeout`, payment verification may have succeeded and only the upstream model call failed. Read the test output before assuming the x402 flow broke.
+CI uses `PAYGATE_E2E_OFFLINE=1 bun run test:e2e` with a deterministic local upstream and no real credentials. For optional live testing, configure the selected provider and an unfunded receipt key. If a signed request returns `502 upstream_unavailable` or `504 upstream_timeout`, payment verification may have succeeded and only the upstream model call failed. Read the test output before assuming the x402 flow broke.
 
 ## Security Reports
 
