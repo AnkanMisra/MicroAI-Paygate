@@ -297,3 +297,21 @@ func TestAIMLAPIGenerate_DoesNotFollowRedirectToForeignHost(t *testing.T) {
 		t.Errorf("redirect target received %d requests (%d with Authorization)", hits, sawAuth)
 	}
 }
+
+func TestAIMLAPIGenerate_OversizedResponseRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"`))
+		_, _ = w.Write([]byte(strings.Repeat("a", int(maxAIMLAPIResponseBytes))))
+		_, _ = w.Write([]byte(`"}}]}`))
+	}))
+	defer srv.Close()
+
+	_, err := newRoutedAIMLAPIProvider(t, srv).Generate(context.Background(), "hello")
+	if err == nil {
+		t.Fatal("expected error for response larger than the decode limit")
+	}
+	if err.Error() != "failed to decode AI/ML API response" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

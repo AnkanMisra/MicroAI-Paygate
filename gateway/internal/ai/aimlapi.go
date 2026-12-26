@@ -17,7 +17,8 @@ const (
 	AIMLAPIHost = "api.aimlapi.com"
 	// AIMLAPIChatCompletionsURL is the OpenAI-compatible chat completions endpoint.
 	AIMLAPIChatCompletionsURL = "https://" + AIMLAPIHost + "/v1/chat/completions"
-	// AIMLAPIModelsURL lists the models available to the configured key.
+	// AIMLAPIModelsURL lists available models. It does not require a key, so
+	// a 200 from it only shows the API is reachable.
 	AIMLAPIModelsURL = "https://" + AIMLAPIHost + "/v1/models"
 	// AIMLAPIDefaultModel is used when AIMLAPI_MODEL is not set.
 	AIMLAPIDefaultModel = "google/gemini-3.5-flash-lite"
@@ -25,6 +26,10 @@ const (
 	// two-sentence summary, so this bounds per-request usage on the
 	// operator's account without truncating normal answers.
 	AIMLAPIMaxTokens = 512
+
+	// maxAIMLAPIResponseBytes bounds how much of a successful response body
+	// is decoded. A 512-token completion is far below this.
+	maxAIMLAPIResponseBytes int64 = 1 << 20
 )
 
 var errAIMLAPIUntrustedHost = errors.New("aimlapi: refusing to send API key to a host other than " + AIMLAPIHost)
@@ -147,7 +152,7 @@ func (p *AIMLAPIProvider) Generate(ctx context.Context, text string) (string, er
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAIMLAPIResponseBytes)).Decode(&result); err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
