@@ -123,10 +123,10 @@ Common optional variables:
 `AI_PROVIDER=aimlapi` is opt-in; OpenRouter stays the default and nothing falls back from one provider to another. When it is selected:
 
 - Request text is sent to `https://api.aimlapi.com/v1/chat/completions` with the configured `AIMLAPI_MODEL`. No other host receives the key or the text.
-- Each completion is capped at 512 tokens (`max_tokens`), enough for the two-sentence summary.
-- Usage is billed to the operator's AI/ML API account, pay-as-you-go. The gateway does not track spend; watch usage and balance in the AI/ML API dashboard, and use `PAYMENT_AMOUNT` and `RATE_LIMIT_ENABLED` to bound how often paid requests reach the provider.
+- Each completion is capped at 512 generated output tokens (`max_tokens`), enough for the two-sentence summary. This limits output length per request only; input tokens are billed too, and it is not a dollar budget.
+- Usage is billed to the operator's AI/ML API account, pay-as-you-go. The gateway does not track spend; watch usage and balance in the AI/ML API dashboard, and use `PAYMENT_AMOUNT` and `RATE_LIMIT_ENABLED` to bound how often paid requests reach the provider. The rate limiter is per client IP, not a global cap on account spend. Before enabling it for production traffic, set a provider-side budget or quota on the AI/ML API account and choose a `PAYMENT_AMOUNT` that covers the selected model's pricing.
 - Upstream errors are reported by status code only (`502 upstream_unavailable`, or `504 upstream_timeout` on deadline/cancel); vendor response bodies are not logged or returned.
-- `/readyz` lists models with the key (`GET /v1/models`). `ok` means the API is reachable and the key is accepted; it does not prove that the selected model can generate or that the account has credit. `degraded` means the API answered with a non-200 status (for example 401 or 429).
+- `/readyz` calls `GET /v1/models` and only checks for HTTP 200. That endpoint does not require an API key, so `ok` means the API is reachable; it does not prove that the key is valid, that the selected model can generate, or that the account has credit. Validate the key, model and credit with an operator-controlled completion smoke test. `degraded` means the API answered with a non-200 status (for example 429 or 5xx); `unconfigured` means `AIMLAPI_API_KEY` is not set.
 
 ### Optional Nano payments
 
