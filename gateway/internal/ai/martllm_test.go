@@ -19,11 +19,17 @@ import (
 // local test server, so the host checks see the real MartLLM URL.
 type routeToMartLLMServer struct {
 	target *url.URL
+	// seen, when set, gets the request's URL host and Host header as the
+	// provider sent them, before they are rewritten for the local server.
+	seen func(urlHost, host string)
 }
 
 func (rt routeToMartLLMServer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Host != "api.martllm.com" {
 		return http.DefaultTransport.RoundTrip(req)
+	}
+	if rt.seen != nil {
+		rt.seen(req.URL.Host, req.Host)
 	}
 	out := req.Clone(req.Context())
 	out.URL.Scheme = rt.target.Scheme
@@ -103,18 +109,24 @@ func TestNewMartLLMProvider_Defaults(t *testing.T) {
 }
 
 func TestMartLLMGenerate_SendsChatCompletion(t *testing.T) {
-	var gotAuth, gotHost, gotPath string
+	var gotAuth, gotPath, sentURLHost, sentHost string
 	var gotBody map[string]interface{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		gotHost = r.Host
 		gotPath = r.URL.Path
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"short summary"}}]}`))
 	}))
 	defer srv.Close()
 
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := newRoutedMartLLMProvider(t, srv)
+	p.client = NewMartLLMHTTPClient(routeToMartLLMServer{target: target, seen: func(urlHost, host string) {
+		sentURLHost, sentHost = urlHost, host
+	}})
 	out, err := p.Generate(context.Background(), "some text")
 	if err != nil {
 		t.Fatalf("Generate() unexpected error: %v", err)
@@ -128,8 +140,8 @@ func TestMartLLMGenerate_SendsChatCompletion(t *testing.T) {
 	if gotPath != "/v1/chat/completions" {
 		t.Errorf("expected /v1/chat/completions, got %q", gotPath)
 	}
-	if gotHost == "" {
-		t.Errorf("expected request to reach the routed server")
+	if sentURLHost != MartLLMHost || sentHost != MartLLMHost {
+		t.Errorf("expected request sent to %s, got URL host %q, Host %q", MartLLMHost, sentURLHost, sentHost)
 	}
 	if gotBody["model"] != "test-model" {
 		t.Errorf("expected model 'test-model' in body, got %v", gotBody["model"])
