@@ -81,6 +81,9 @@ func validateConfig() error {
 	if providerType == "aimlapi" {
 		required = append(required, "AIMLAPI_API_KEY")
 	}
+	if providerType == "martllm" {
+		required = append(required, "MARTLLM_API_KEY")
+	}
 
 	if err := validateReceiptStoreMode(); err != nil {
 		return err
@@ -255,6 +258,8 @@ func main() {
 		modelKey = "OLLAMA_MODEL"
 	case "aimlapi":
 		modelKey = "AIMLAPI_MODEL"
+	case "martllm":
+		modelKey = "MARTLLM_MODEL"
 	}
 	if model := os.Getenv(modelKey); model != "" {
 		fmt.Printf("    - %s: %s\n", modelKey, model)
@@ -1025,6 +1030,9 @@ func handleReadyz(c *gin.Context) {
 	case "aimlapi":
 		aiStatus = checkAIMLAPIHealth()
 		checks["aimlapi"] = aiStatus
+	case "martllm":
+		aiStatus = checkMartLLMHealth()
+		checks["martllm"] = aiStatus
 	}
 	checks["ai_provider"] = gin.H{
 		"provider": providerType,
@@ -1159,6 +1167,45 @@ var checkAIMLAPIHealth = func() string {
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	resp, err := aimlapiHealthClient.Do(req)
+	if err != nil {
+		return "unreachable"
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "degraded"
+	}
+	return "ok"
+}
+
+// martllmHealthClient only talks to https://api.martllm.com; tests swap its
+// transport to point at a local server.
+var martllmHealthClient = ai.NewMartLLMHTTPClient(nil)
+
+// checkMartLLMHealth checks MartLLM by listing models with the configured key
+// and HEALTH_CHECK_TIMEOUT_SECONDS. MartLLM answers GET /v1/models with 401 for
+// a key it does not accept, so "ok" means the API is reachable and the key is
+// accepted; it does not prove that the account has credit.
+// Returns:
+// - "ok": API is reachable and accepted the key (200 OK)
+// - "unconfigured": MARTLLM_API_KEY is not set
+// - "degraded": API is reachable but returned non-200 status (e.g. 401, 429, 5xx)
+// - "unreachable": API could not be contacted
+var checkMartLLMHealth = func() string {
+	apiKey := os.Getenv("MARTLLM_API_KEY")
+	if apiKey == "" {
+		return "unconfigured"
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), getHealthCheckTimeout())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ai.MartLLMModelsURL, nil)
+	if err != nil {
+		return "unreachable"
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := martllmHealthClient.Do(req)
 	if err != nil {
 		return "unreachable"
 	}

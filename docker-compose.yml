@@ -21,6 +21,8 @@ services:
       - OPENROUTER_MODEL
       - AIMLAPI_API_KEY
       - AIMLAPI_MODEL
+      - MARTLLM_API_KEY
+      - MARTLLM_MODEL
       # With AI_PROVIDER=ollama under Compose, point OLLAMA_URL at a host the
       # container can reach. On Docker Desktop that is e.g.
       # http://host.docker.internal:11434; on native Docker Engine (Linux) that
