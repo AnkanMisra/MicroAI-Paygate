@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -240,21 +242,77 @@ func TestMartLLMGenerate_ContextErrorWhileDrainingErrorBody(t *testing.T) {
 	}))
 	defer srv.Close()
 	defer close(release)
-	p := newRoutedMartLLMProvider(t, srv)
 
+	// Canceled: cancel only once the client has started reading the body.
+	p, reached := newDrainSignalMartLLMProvider(t, srv)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-reached:
+		case <-time.After(5 * time.Second):
+		}
 		cancel()
 	}()
 	if _, err := p.Generate(ctx, "text"); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled: expected context.Canceled, got %v", err)
 	}
+	assertReachedDrain(t, "canceled", reached)
 
-	ctx, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+	// Deadline: long enough to get past the headers, then the body stalls.
+	p, reached = newDrainSignalMartLLMProvider(t, srv)
+	ctx, cancel = context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	if _, err := p.Generate(ctx, "text"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("deadline: expected context.DeadlineExceeded, got %v", err)
+	}
+	assertReachedDrain(t, "deadline", reached)
+}
+
+// firstReadBody closes reached on the first Read of the response body, so a
+// test can tell the client got past the headers and into the drain.
+type firstReadBody struct {
+	io.ReadCloser
+	once    sync.Once
+	reached chan struct{}
+}
+
+func (b *firstReadBody) Read(p []byte) (int, error) {
+	b.once.Do(func() { close(b.reached) })
+	return b.ReadCloser.Read(p)
+}
+
+type firstReadTransport struct {
+	next    http.RoundTripper
+	reached chan struct{}
+}
+
+func (rt firstReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := rt.next.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &firstReadBody{ReadCloser: resp.Body, reached: rt.reached}
+	return resp, nil
+}
+
+func newDrainSignalMartLLMProvider(t *testing.T, srv *httptest.Server) (*MartLLMProvider, chan struct{}) {
+	t.Helper()
+	p := newRoutedMartLLMProvider(t, srv)
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reached := make(chan struct{})
+	p.client = NewMartLLMHTTPClient(firstReadTransport{next: routeToMartLLMServer{target: target}, reached: reached})
+	return p, reached
+}
+
+func assertReachedDrain(t *testing.T, name string, reached chan struct{}) {
+	t.Helper()
+	select {
+	case <-reached:
+	default:
+		t.Errorf("%s: the context ended before the client read the response body, so the drain path was not tested", name)
 	}
 }
 
