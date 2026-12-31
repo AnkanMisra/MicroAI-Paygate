@@ -27,7 +27,7 @@ wait_for_http() {
             echo "Test service exited before becoming healthy: $url" >&2
             return 1
         fi
-        if curl --silent --fail --max-time 1 "$url" >/dev/null; then
+        if curl --noproxy '*' --silent --fail --max-time 1 "$url" >/dev/null; then
             return 0
         fi
         sleep 1
@@ -38,7 +38,7 @@ wait_for_http() {
 
 # Do not accidentally run the suite against an existing gateway or verifier.
 for url in http://127.0.0.1:3000/healthz http://127.0.0.1:3002/health; do
-    if curl --silent --max-time 1 "$url" >/dev/null 2>&1; then
+    if curl --noproxy '*' --silent --max-time 1 "$url" >/dev/null 2>&1; then
         echo "Port already in use: $url. Stop the existing service first." >&2
         exit 1
     fi
@@ -59,7 +59,7 @@ if [ "${PAYGATE_E2E_OFFLINE:-0}" = 1 ]; then
     export RECEIPT_STORE=memory VERIFIER_NONCE_STORE=memory CACHE_ENABLED=false
     export NANO_PAY_TO="" RATE_LIMIT_ENABLED=false
     export VERIFIER_URL=http://127.0.0.1:3002
-    if curl --silent --max-time 1 http://127.0.0.1:38080/api/v1/models >/dev/null 2>&1; then
+    if curl --noproxy '*' --silent --max-time 1 http://127.0.0.1:38080/api/v1/models >/dev/null 2>&1; then
         echo "Offline upstream port 38080 already in use." >&2
         exit 1
     fi
@@ -88,4 +88,5 @@ wait_for_http http://127.0.0.1:3000/healthz "$GATEWAY_PID"
 
 echo "Running E2E Tests..."
 cd "$SCRIPT_DIR"
-bun test tests/e2e.test.ts
+# Bun's fetch also honors inherited proxies. The suite only calls the local gateway.
+NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 bun test tests/e2e.test.ts

@@ -20,7 +20,7 @@ You'll need accounts on:
 - [Render](https://render.com) — GitHub OAuth sign-up, **no card required**
 - [Vercel](https://vercel.com) — GitHub OAuth sign-up, no card required
 - [Upstash](https://upstash.com) — GitHub OAuth sign-up, no card required
-- [OpenRouter](https://openrouter.ai) — free models are available (`z-ai/glm-4.5-air:free` by default)
+- One AI provider — [OpenRouter](https://openrouter.ai) by default, or [AI/ML API](https://aimlapi.com) when `AI_PROVIDER=aimlapi`
 
 And these values in hand:
 
@@ -120,6 +120,8 @@ PAYMENT_AMOUNT=0.001
 ALLOWED_ORIGINS=https://<your-vercel-app>.vercel.app
 TRUSTED_PROXIES=
 VERIFIER_TIMEOUT_SECONDS=60
+AI_REQUEST_TIMEOUT_SECONDS=100
+REQUEST_TIMEOUT_SECONDS=100
 PORT=3000
 ```
 
@@ -127,9 +129,9 @@ PORT=3000
 
 > **Note:** the gateway validates `RECIPIENT_ADDRESS` at startup and rewrites it to the canonical EIP-55 form (`normalizeRecipientAddress` in `gateway/main.go`), so a lowercased address is fine. Before that normalization existed, a non-canonical address made the browser wallet reject signing with `bad address checksum`. An address that is not valid hex stops the gateway from starting.
 >
-> **CORS and proxies:** Use an exact frontend origin (the gateway rejects wildcard entries). Replace the placeholder after the web deploy. Leave `TRUSTED_PROXIES` empty unless you know the platform’s trusted proxy CIDRs; never trust every client address.
+> **CORS and proxies:** Use the exact frontend origin; wildcard hostnames are not supported for matching. Replace the placeholder after the web deploy. Leave `TRUSTED_PROXIES` empty unless you know the platform’s trusted proxy CIDRs; never trust every client address.
 >
-> **Verifier timeout:** the default `2s` is too short for Render free-tier cold-starts. `60s` lets the verifier wake up during the first signed request.
+> **Verifier cold starts** — The gateway normally waits 2 seconds for verification. This example allows up to 60 seconds for the verifier to wake up and 100 seconds for the entire request, including the AI response. The default 30-second AI route deadline would otherwise cut verification short.
 
 4. Click **Deploy Web Service**. Go builds take ~2 min.
 5. Verify:
@@ -213,7 +215,7 @@ If any step errors, check Render service logs for the gateway and verifier — b
 Render's free tier sleeps web services after 15 minutes of no traffic. The first request after sleep takes 30–50 seconds while the container restarts. Mitigations baked into this project:
 
 - `web/src/components/cold-start-warmup.tsx` pings both `gateway/healthz` and `verifier/health` in parallel on first page load and shows a banner until they resolve. Subsequent requests are normal speed.
-- `VERIFIER_TIMEOUT_SECONDS=60` on the gateway tolerates verifier cold-starts during signed requests.
+- Keep the AI route and global request deadlines longer than the verifier timeout to allow time for the AI response.
 
 These are good enough for portfolio / demo use. For an always-on production deployment, upgrade Render's Starter plan ($7/mo per service) or pivot to Fly.io (requires a card).
 
