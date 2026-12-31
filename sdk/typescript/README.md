@@ -17,7 +17,7 @@ This package is private and local for now. It is not published to npm.
 
 MicroAI Paygate currently uses a custom x402-style wire contract. It is not official x402-compatible yet because it uses custom `X-402-*` headers and does not perform facilitator-backed or on-chain USDC settlement.
 
-A valid EIP-712 signature proves wallet authorization for the payment context. It does not prove that USDC moved on-chain.
+A valid EIP-712 signature proves wallet authorization for the payment context. It does not prove that USDC moved on-chain. The SDK currently automates EVM signing only; the optional Nano payment flow requires a separate API client.
 
 The SDK accepts the current legacy context and the staged request-bound v2 context. For v2 it verifies the audience, method, encoded path and raw query, content type, and SHA-256 hash of the exact serialized body before opening the wallet signature prompt. The public gateway remains on v1 until the separate cutover change is deployed.
 

@@ -4,7 +4,7 @@
 - **Gateway (`gateway/`)**: Go/Gin API gateway on port 3000. It owns request timeouts, CORS/gzip, token-bucket rate limits, Redis-backed response caching, x402 payment challenge/verification orchestration, OpenRouter/Ollama/AI/ML API upstream calls, and receipt signing/storage.
 - **Verifier (`verifier/`)**: Rust/Axum service on port 3002. It verifies EIP-712 payment signatures and returns recovered wallet information.
 - **Web (`web/`)**: Next.js/Bun frontend on port 3001. It requests summaries, handles 402 payment contexts, prompts wallet chain switching/signing, retries with `X-402-*` headers, and displays results.
-- **E2E (`tests/`, `run_e2e.sh`)**: Bun tests that exercise the gateway/verifier payment flow and may call the AI provider when `OPENROUTER_API_KEY` is available.
+- **E2E (`tests/`, `run_e2e.sh`)**: Bun tests that exercise the gateway/verifier payment flow and use a deterministic loopback upstream in CI; optional live runs use the configured provider.
 - **Docs/config**: `README.md`, service READMEs, `gateway/openapi.yaml`, `.env.example`, `docker-compose.yml`, `Makefile`, and `.github/workflows/*` must stay aligned with behavior and ports.
 
 ## Build & Test Commands
@@ -12,7 +12,7 @@
 - **Gateway (Go)**: `cd gateway && go test -v ./...` | Single test: `go test -v -run TestName`
 - **Verifier (Rust)**: `cd verifier && cargo test` | Single test: `cargo test test_name`
 - **Web (Next.js)**: `cd web && bun run lint && bun run build`
-- **E2E tests**: `bun run test:e2e` (requires `OPENROUTER_API_KEY` for a full upstream AI path)
+- **E2E tests**: `PAYGATE_E2E_OFFLINE=1 bun run test:e2e` (uses a deterministic local upstream, no provider credentials)
 
 ## Lint & Format
 - **Go**: `cd gateway && gofmt -w .` before committing Go changes; validate with `cd gateway && go vet ./...`

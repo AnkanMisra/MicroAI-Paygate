@@ -2,7 +2,7 @@
 
 The local SDK package is `@microai/paygate-sdk`. It is private and local for now; it is not published to npm.
 
-The SDK handles the current gateway flow: send an unsigned request, read the `402` challenge, sign the payment context, retry with `X-402-*` headers, decode `X-402-Receipt`, and verify the receipt against a trusted gateway receipt signing key.
+The SDK handles the EVM gateway flow (it does not automate optional Nano payments): send an unsigned request, read the `402` challenge, sign the payment context, retry with `X-402-*` headers, decode `X-402-Receipt`, and verify the receipt against a trusted gateway receipt signing key.
 
 ## Install Locally
 

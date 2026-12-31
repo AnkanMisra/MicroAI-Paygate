@@ -20,7 +20,7 @@ Liveness check for the gateway process.
 
 ### `GET /readyz`
 
-Readiness check for verifier reachability, the active AI provider, Redis when required, and the gateway's own metrics.
+Readiness check for verifier reachability, the active AI provider, Redis when required, and the gateway's own metrics. Provider reachability does not prove a model can generate or that an account has credit.
 
 ## Request Headers
 
@@ -48,6 +48,8 @@ Successful paid responses include:
 ```http
 X-402-Receipt: <base64 SignedReceipt JSON>
 ```
+
+For the optional Nano path, the 402 response also contains a `nano` offer. API clients can pay the offer and send `X-402-Nano-Block` and `X-402-Nano-Order` instead of the EVM signature headers. See the [gateway guide](https://github.com/AnkanMisra/MicroAI-Paygate/blob/main/gateway/README.md#optional-nano-payments) for details.
 
 The receipt is intentionally returned in a header so the response body hash can match the body the client receives.
 

@@ -63,7 +63,8 @@ If Vercel reports `Authorization required to deploy`, use its authorization link
 - Dependency Review rejects newly introduced dependencies with known vulnerabilities of moderate severity or higher.
 - OpenSSF Scorecard publishes supply-chain findings to code scanning.
 - Codecov receives separate gateway, web, and SDK coverage flags and enforces patch coverage.
-- Automation Validation runs the issue-triage unit tests and `actionlint` for workflow changes.
+- Automation Validation runs the GitHub automation unit tests and `actionlint` for workflow changes.
+- E2E Tests runs the gateway and verifier against a local deterministic upstream without repository secrets.
 - Dependabot groups minor/patch updates, limits update noise, and includes the TypeScript SDK workspace.
 
 ## First-time contributor welcome

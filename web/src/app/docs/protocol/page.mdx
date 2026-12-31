@@ -2,7 +2,7 @@
 
 MicroAI Paygate currently implements a custom x402-style protocol. It uses HTTP `402 Payment Required`, EIP-712 typed data, custom `X-402-*` retry headers, and gateway-signed receipts.
 
-It is not official x402-compatible yet because it does not use the official header contract or facilitator-backed settlement path.
+It is not official x402-compatible yet because it does not use the official header contract or facilitator-backed settlement path. The EVM flow below does not prove on-chain settlement. The gateway also supports an optional Nano path for API clients with confirmed on-chain sends; see the [gateway guide](https://github.com/AnkanMisra/MicroAI-Paygate/blob/main/gateway/README.md#optional-nano-payments).
 
 ## Flow
 
