@@ -2,6 +2,8 @@
 
 The web app is a Next.js/Bun frontend on port `3001`. It lets users submit text for summarization, receives `402 Payment Required` contexts from the gateway, prompts an EVM wallet to switch chain and sign EIP-712 typed data, and retries the request with custom `X-402-*` headers.
 
+The current web wallet flow signs EVM contexts only. It does not send Nano payments. Its receipt badge checks signature consistency with the key embedded in the receipt; it does not independently authenticate the gateway.
+
 ## Responsibilities
 
 - Send unsigned summarize requests to the gateway.

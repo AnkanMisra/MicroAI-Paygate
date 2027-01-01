@@ -75,7 +75,7 @@ The verifier route `POST /verify` is not a gateway route. It belongs to the inte
 
 ## Configuration
 
-Required for normal OpenRouter gateway startup:
+Required at gateway startup, depending on provider and store mode:
 
 | Variable | Notes |
 | --- | --- |
@@ -83,6 +83,7 @@ Required for normal OpenRouter gateway startup:
 | `AIMLAPI_API_KEY` | Required when `AI_PROVIDER=aimlapi`. |
 | `MARTLLM_API_KEY` | Required when `AI_PROVIDER=martllm`. |
 | `SERVER_WALLET_PRIVATE_KEY` | Required. Signs receipts. Use an unfunded development key locally. |
+| `VERIFIER_URL` | Required. Base URL of the verifier service. |
 | `REDIS_URL` | Required when `RECEIPT_STORE=redis` or `CACHE_ENABLED=true`. |
 
 Common optional variables:
@@ -97,7 +98,7 @@ Common optional variables:
 | `OLLAMA_MODEL` | `llama2` provider default | Used when `AI_PROVIDER=ollama`. |
 | `AIMLAPI_MODEL` | `google/gemini-3.5-flash-lite` provider default | Used when `AI_PROVIDER=aimlapi`. Any chat model from `https://api.aimlapi.com/v1/models`. The endpoint is fixed to `https://api.aimlapi.com/v1`; the key is never sent to another host or followed across redirects. |
 | `MARTLLM_MODEL` | `google/gemini-3.1-flash-lite` provider default | Used when `AI_PROVIDER=martllm`. Any chat model from `https://api.martllm.com/v1/models`. The endpoint is fixed to `https://api.martllm.com/v1`; the key is never sent to another host or followed across redirects. |
-| `VERIFIER_URL` | **required** (no fallback) | Where the gateway calls `/verify`. Use `http://127.0.0.1:3002` for `bun run stack`, `http://verifier:3002` in Compose, the platform's HTTPS URL in production. The gateway refuses to start if unset. |
+| `VERIFIER_URL` | **required** (no gateway fallback) | Where the gateway calls `/verify`. Use `http://127.0.0.1:3002` for `bun run stack`, `http://verifier:3002` in Compose, the platform's HTTPS URL in production. The gateway refuses to start if unset. |
 | `PAYGATE_AUDIENCE` | unset | Public gateway origin reserved for request-bound authorization v2. Configure the production origin before the gateway cutover; the current v1 gateway does not read it. |
 | `RECIPIENT_ADDRESS` | Development fallback address | Recipient embedded in payment contexts. |
 | `PAYMENT_AMOUNT` | `0.001` | Amount string embedded in payment contexts. |

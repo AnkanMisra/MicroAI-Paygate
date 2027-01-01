@@ -48,6 +48,7 @@ Try the Base Sepolia demo at **[microai-paygate.vercel.app](https://microai-payg
 - **Operational controls** — timeouts, CORS, rate limits, optional response caching, health checks, and Prometheus metrics are built in.
 - **Two client paths** — use the browser wallet flow or the repo-local TypeScript SDK.
 - **Four AI providers** — OpenRouter is the default; Ollama is available for local experiments, and AI/ML API and MartLLM as hosted alternatives.
+- **Optional Nano payments** — a separately verified on-chain Nano payment path for API clients, off by default. See the [gateway guide](gateway/README.md#optional-nano-payments) for configuration and replay-store limitations.
 
 ## How it works
 
@@ -83,7 +84,7 @@ flowchart LR
     SDK["TypeScript SDK"]
     Gateway["API gateway<br/>Go + Gin :3000"]
     Verifier["Signature verifier<br/>Rust + Axum :3002"]
-    AI["OpenRouter or Ollama"]
+    AI["OpenRouter / Ollama / AI/ML API"]
     Redis["Redis<br/>nonces, receipts, optional cache"]
 
     Browser --> Gateway
@@ -128,7 +129,7 @@ cp .env.example .env
 
 Set these development values in `.env`:
 
-- `OPENROUTER_API_KEY` when using the default OpenRouter provider.
+- `OPENROUTER_API_KEY` when using the default OpenRouter provider, or select `AI_PROVIDER=aimlapi` with `AIMLAPI_API_KEY`, or `AI_PROVIDER=ollama` with a reachable local Ollama server.
 - `SERVER_WALLET_PRIVATE_KEY` to an **unfunded development key** used only for receipt signing.
 - `RECIPIENT_ADDRESS` to the payment recipient shown in challenges.
 - `CHAIN_ID` and `EXPECTED_CHAIN_ID` to the same chain; the default is Base Sepolia (`84532`).
@@ -161,7 +162,7 @@ The Compose stack starts all services with Redis-backed receipts and verifier no
 docker compose up --build
 ```
 
-Compose passes `AI_PROVIDER` (default `openrouter`), `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `AIMLAPI_API_KEY`, `AIMLAPI_MODEL`, `MARTLLM_API_KEY` and `MARTLLM_MODEL` from `.env` to the `gateway` service only. To use AI/ML API, set `AI_PROVIDER=aimlapi` and `AIMLAPI_API_KEY` in `.env`; for MartLLM, `AI_PROVIDER=martllm` and `MARTLLM_API_KEY`.
+Compose passes `AI_PROVIDER` (default `openrouter`), `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `AIMLAPI_API_KEY`, `AIMLAPI_MODEL`, `MARTLLM_API_KEY`, `MARTLLM_MODEL`, `OLLAMA_URL`, and `OLLAMA_MODEL` from `.env` to the `gateway` service only. To use AI/ML API, set `AI_PROVIDER=aimlapi` and `AIMLAPI_API_KEY` in `.env`; for MartLLM, `AI_PROVIDER=martllm` and `MARTLLM_API_KEY`.
 
 ## API and SDK
 
@@ -231,6 +232,7 @@ The full local template is [`.env.example`](.env.example); production placeholde
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | OpenRouter credentials and model selection. |
 | `AIMLAPI_API_KEY`, `AIMLAPI_MODEL` | AI/ML API credentials and model selection when `AI_PROVIDER=aimlapi`. |
 | `MARTLLM_API_KEY`, `MARTLLM_MODEL` | MartLLM credentials and model selection when `AI_PROVIDER=martllm`. |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | Ollama server and model when `AI_PROVIDER=ollama`. |
 | `SERVER_WALLET_PRIVATE_KEY` | Signs gateway receipts; keep it secret and unfunded in demos. |
 | `RECIPIENT_ADDRESS`, `PAYMENT_AMOUNT` | Values embedded in payment contexts. |
 | `CHAIN_ID`, `EXPECTED_CHAIN_ID` | Gateway and verifier chain IDs; these must match. |
@@ -255,7 +257,7 @@ Run the checks for every component you change:
 | Web | `cd web && bun run lint && bun run typecheck && bun run test:unit && bun run build` |
 | SDK | `cd sdk/typescript && bun run typecheck && bun run test` |
 | Unit suite | `bun run test:unit` |
-| E2E | `RECEIPT_STORE=memory VERIFIER_NONCE_STORE=memory CACHE_ENABLED=false bun run test:e2e` — also requires `OPENROUTER_API_KEY` for the default provider |
+| E2E (offline) | `PAYGATE_E2E_OFFLINE=1 bun run test:e2e` — deterministic local OpenRouter-compatible stub, no API key |
 
 > [!TIP]
 > Do not replace `bun run test:e2e` with plain `bun test`; the E2E script builds and starts the gateway and verifier first.
@@ -279,9 +281,9 @@ The demo deployment uses Render for the gateway and verifier, Vercel for the web
 ## Current boundaries
 
 - The protocol uses custom `X-402-*` headers and has no official facilitator adapters.
-- Wallet signatures authorize payment contexts but do not prove on-chain settlement.
+- EVM wallet signatures authorize payment contexts but do not prove on-chain settlement. Optional Nano payments use a separate on-chain verification path and require a single active gateway per payment configuration with durable claims storage.
 - Gateway rate limits are process-local; horizontally scaled deployments need distributed limits.
 - Memory-backed nonces and receipts are single-process development modes; use Redis for shared or restart-safe state.
-- The default demo chain is Base Sepolia; changing chains requires aligned gateway, verifier, web, SDK, test, and documentation configuration.
+- The default demo chain is Base Sepolia; changing chains requires aligned gateway, verifier, web, SDK, test, and documentation configuration. The web and SDK currently automate EVM signing rather than the Nano offer.
 
 If this project helps you, consider starring the repository so more contributors can find it.

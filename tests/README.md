@@ -8,7 +8,7 @@ The `tests/` directory contains Bun end-to-end coverage for the gateway and veri
 - The 402 response includes a payment context with nonce, chain ID, and timestamp.
 - A test wallet signs the payment context with EIP-712 typed data.
 - The signed retry includes `X-402-Signature`, `X-402-Nonce`, and `X-402-Timestamp`.
-- The signed request is accepted by the verifier and proceeds to the AI provider.
+- The signed request is accepted by the verifier and returns a result, signed receipt, and successful receipt lookup against a local stub.
 - Reusing the same signed context returns `409 nonce_already_used`.
 
 ## Prerequisites
@@ -17,7 +17,7 @@ The `tests/` directory contains Bun end-to-end coverage for the gateway and veri
 - Go toolchain
 - Rust toolchain
 - Ports `3000` and `3002` free
-- `OPENROUTER_API_KEY` for the default OpenRouter gateway startup path
+- Port `38080` free for the offline upstream; no real API key is required in offline mode.
 
 When these variables are unset, the helper defaults the gateway to:
 
@@ -31,11 +31,10 @@ The verifier still honors `VERIFIER_NONCE_STORE` from the environment. If you co
 From the repository root:
 
 ```bash
-RECEIPT_STORE=memory \
-VERIFIER_NONCE_STORE=memory \
-CACHE_ENABLED=false \
-bun run test:e2e
+PAYGATE_E2E_OFFLINE=1 bun run test:e2e
 ```
+
+This is the same offline mode as CI. It uses a deterministic loopback OpenRouter-compatible server and test-only signing key, overrides local provider/store settings, and requires a successful result and receipt. It never calls a hosted provider.
 
 This runs `run_e2e.sh`, which builds and starts the verifier and gateway before executing:
 
@@ -44,6 +43,10 @@ bun test tests/e2e.test.ts
 ```
 
 Do not use plain `bun test` as a replacement unless you have already started the required services yourself.
+
+## Optional Live Flow
+
+Without `PAYGATE_E2E_OFFLINE=1`, configure an actual provider, an unfunded local receipt signing key, and memory stores as needed. This may make billable provider requests.
 
 ## Manual Flow
 
@@ -80,7 +83,7 @@ Use only unfunded local or test wallet keys for live SDK tests. `PAYGATE_SERVER_
 
 ## Reading Failures
 
-The signed request may return `502 upstream_unavailable` or `504 upstream_timeout` after payment verification succeeds if OpenRouter is unavailable or slow. That usually means the x402 verification path passed and only the upstream AI call failed.
+The signed request may return `502 upstream_unavailable` or `504 upstream_timeout` after payment verification succeeds if the selected provider is unavailable or slow in the optional live flow. That usually means the x402 verification path passed and only the upstream AI call failed.
 
 Failures that usually indicate payment-flow regressions:
 

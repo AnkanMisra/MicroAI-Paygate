@@ -8,7 +8,7 @@ Run the complete local stack, then submit one paid AI request through the browse
 - Go.
 - Rust and Cargo.
 - An unfunded local or test EVM wallet.
-- Optional OpenRouter key when using the default OpenRouter AI provider.
+- An OpenRouter key for the default provider, an AI/ML API key for the opt-in hosted provider, or a reachable Ollama server.
 
 Never use a funded wallet, seed phrase, production key, or customer wallet in local examples.
 
@@ -32,7 +32,7 @@ cp .env.example .env
 
 At minimum, review these values before starting the stack:
 
-- `OPENROUTER_API_KEY` when `AI_PROVIDER=openrouter`.
+- `OPENROUTER_API_KEY` when `AI_PROVIDER=openrouter`; alternatively `AI_PROVIDER=aimlapi` with `AIMLAPI_API_KEY`, or `AI_PROVIDER=ollama` with its server URL and model.
 - `SERVER_WALLET_PRIVATE_KEY` for receipt signing. Use an unfunded development key locally.
 - `RECIPIENT_ADDRESS` for payment contexts.
 - `CHAIN_ID` and `EXPECTED_CHAIN_ID`, which should match.

@@ -25,7 +25,7 @@ paths:
   /readyz:
     get:
       summary: Gateway readiness
-      description: Checks verifier reachability, the active AI provider, Redis when required, and gateway self metrics.
+      description: Checks verifier reachability, the active AI provider (openrouter, ollama, or aimlapi), Redis when required, and gateway self metrics. Provider reachability does not prove model generation or available account credit.
       responses:
         "200":
           description: Gateway dependencies are ready.
@@ -60,7 +60,7 @@ paths:
     post:
       summary: Summarize text with x402 payment enforcement
       description: |
-        Unsigned requests return HTTP 402 with a payment context. Clients sign that context with EIP-712 typed data and retry with X-402-Signature, X-402-Nonce, and X-402-Timestamp.
+        Unsigned requests return HTTP 402 with a payment context. Clients may sign it with EIP-712 typed data and retry with X-402-Signature, X-402-Nonce, and X-402-Timestamp. EVM signature authorization is not on-chain settlement. If optional Nano payments are enabled, clients may instead pay the Nano offer and retry with X-402-Nano-Block and X-402-Nano-Order.
       parameters:
         - name: X-402-Signature
           in: header
@@ -83,6 +83,18 @@ paths:
           schema:
             type: string
             example: "1700000000"
+        - name: X-402-Nano-Block
+          in: header
+          required: false
+          description: Confirmed Nano send block hash for the optional Nano payment path. Send with X-402-Nano-Order.
+          schema:
+            type: string
+        - name: X-402-Nano-Order
+          in: header
+          required: false
+          description: Order ID from the optional Nano offer. Send with X-402-Nano-Block.
+          schema:
+            type: string
         - name: X-Correlation-ID
           in: header
           required: false

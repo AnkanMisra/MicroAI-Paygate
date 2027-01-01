@@ -9,7 +9,7 @@ MicroAI Paygate is split into small services so each trust boundary is visible.
 - `gateway/`: Go/Gin public API gateway on port `3000`.
 - `verifier/`: Rust/Axum EIP-712 verifier on port `3002`.
 - Redis: shared verifier nonce claims, receipt storage, and optional response cache.
-- AI provider: OpenRouter or Ollama depending on configuration.
+- AI provider: OpenRouter (default), Ollama, or AI/ML API depending on configuration.
 
 ## Data Flow
 
@@ -21,13 +21,13 @@ MicroAI Paygate is split into small services so each trust boundary is visible.
 6. Verifier recovers and validates the wallet signature.
 7. Gateway calls the AI provider.
 8. Gateway signs and stores the receipt.
-9. Browser or SDK verifies the receipt locally.
+9. The browser checks the receipt signature against its embedded public key; the SDK can verify against a separately trusted gateway key.
 
 ## Boundaries
 
 The gateway owns orchestration, rate limiting, timeouts, AI provider calls, receipt signing, receipt storage, and public error mapping.
 
-The verifier owns EIP-712 parity, signer recovery, chain ID enforcement, timestamp freshness, and nonce replay protection through either process-local memory or shared Redis.
+The verifier owns EIP-712 parity, signer recovery, chain ID enforcement, timestamp freshness, and nonce replay protection through either process-local memory or shared Redis. The optional Nano path is handled by the gateway directly and uses a durable local claims file instead.
 
 The web app owns wallet UX, chain switching, user-facing errors, receipt display, and browser-local receipt history.
 

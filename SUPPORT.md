@@ -27,7 +27,7 @@ Follow [SECURITY.md](SECURITY.md) for private vulnerability reporting. If privat
 
 ## What Not To Post
 
-- OpenRouter API keys.
+- AI provider API keys.
 - Server wallet private keys.
 - Wallet seed phrases.
 - Upstash Redis URLs or passwords.

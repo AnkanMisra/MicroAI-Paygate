@@ -6,7 +6,7 @@ MicroAI Paygate is useful because it keeps the payment authorization boundary ex
 
 - Wallets sign EIP-712 typed payment contexts.
 - The verifier recovers the signer and checks chain ID, timestamp, and nonce.
-- The gateway only calls the AI provider after signature verification.
+- The gateway only calls the AI provider after payment verification (EVM signature authorization or the optional Nano path).
 - The gateway signs receipts over request and response hashes.
 - Clients should verify receipts with a trusted gateway public key.
 
@@ -14,7 +14,7 @@ MicroAI Paygate is useful because it keeps the payment authorization boundary ex
 
 Replay protection supports process-local memory and shared Redis. Multi-replica deployments must use `VERIFIER_NONCE_STORE=redis`; memory mode protects only one verifier process.
 
-A valid signature proves wallet authorization for a payment context. It does not prove USDC moved on-chain.
+A valid EVM signature proves wallet authorization for a payment context. It does not prove USDC moved on-chain or cap provider spending. Optional Nano payments verify confirmed on-chain sends and need a persistent claims file and one active gateway per payment configuration.
 
 The current protocol is x402-style, not official x402-compatible. It uses custom `X-402-*` headers and no official facilitator settlement path.
 
@@ -24,7 +24,7 @@ A signed receipt proves what the gateway signed, assuming the client trusts the 
 
 - Never commit private keys.
 - Never use funded wallets in examples or live tests.
-- Keep OpenRouter keys in `.env` or deployment secret stores.
+- Keep AI provider keys in `.env` or deployment secret stores. Set provider-side budgets for hosted AI services.
 - Rotate server receipt keys if a private key is exposed.
 - Treat logs as public unless they are explicitly protected.
 
@@ -32,7 +32,6 @@ A signed receipt proves what the gateway signed, assuming the client trusts the 
 
 Planned hardening work should land before stronger production claims:
 
-- Deterministic mock AI provider for demos and CI.
 - Web dogfooding of the local SDK.
 - Structured JSON logs. Correlation IDs are already propagated across the web, gateway, and verifier request path.
 - Official x402 adapter and facilitator semantics.
