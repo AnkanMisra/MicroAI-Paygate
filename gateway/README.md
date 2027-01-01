@@ -70,7 +70,7 @@ The verifier route `POST /verify` is not a gateway route. It belongs to the inte
 | `ratelimit.go` | Token bucket implementation. |
 | `metrics.go` | Prometheus metric definitions and metrics endpoint config helpers. |
 | `middleware.go` | Request timeout, correlation ID, and request metrics middleware. |
-| `internal/ai/` | OpenRouter, Ollama and AI/ML API provider implementations. |
+| `internal/ai/` | OpenRouter, Ollama, AI/ML API and MartLLM provider implementations. |
 | `openapi.yaml` | Public gateway API contract. |
 
 ## Configuration
@@ -81,6 +81,7 @@ Required at gateway startup, depending on provider and store mode:
 | --- | --- |
 | `OPENROUTER_API_KEY` | Required when `AI_PROVIDER` is unset or `openrouter`. |
 | `AIMLAPI_API_KEY` | Required when `AI_PROVIDER=aimlapi`. |
+| `MARTLLM_API_KEY` | Required when `AI_PROVIDER=martllm`. |
 | `SERVER_WALLET_PRIVATE_KEY` | Required. Signs receipts. Use an unfunded development key locally. |
 | `VERIFIER_URL` | Required. Base URL of the verifier service. |
 | `REDIS_URL` | Required when `RECEIPT_STORE=redis` or `CACHE_ENABLED=true`. |
@@ -90,12 +91,13 @@ Common optional variables:
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `PORT` | `3000` | Gateway listen port. |
-| `AI_PROVIDER` | `openrouter` | Supported values: `openrouter`, `ollama`, `aimlapi`. |
+| `AI_PROVIDER` | `openrouter` | Supported values: `openrouter`, `ollama`, `aimlapi`, `martllm`. |
 | `OPENROUTER_MODEL` | `z-ai/glm-4.5-air:free` in code/docs unless overridden | OpenRouter model. |
 | `OPENROUTER_URL` | `https://openrouter.ai/api/v1/chat/completions` provider default | Used by tests and custom OpenRouter-compatible endpoints. |
 | `OLLAMA_URL` | `http://localhost:11434` | Used when `AI_PROVIDER=ollama`. |
 | `OLLAMA_MODEL` | `llama2` provider default | Used when `AI_PROVIDER=ollama`. |
 | `AIMLAPI_MODEL` | `google/gemini-3.5-flash-lite` provider default | Used when `AI_PROVIDER=aimlapi`. Any chat model from `https://api.aimlapi.com/v1/models`. The endpoint is fixed to `https://api.aimlapi.com/v1`; the key is never sent to another host or followed across redirects. |
+| `MARTLLM_MODEL` | `google/gemini-3.1-flash-lite` provider default | Used when `AI_PROVIDER=martllm`. Any chat model from `https://api.martllm.com/v1/models`. The endpoint is fixed to `https://api.martllm.com/v1`; the key is never sent to another host or followed across redirects. |
 | `VERIFIER_URL` | **required** (no gateway fallback) | Where the gateway calls `/verify`. Use `http://127.0.0.1:3002` for `bun run stack`, `http://verifier:3002` in Compose, the platform's HTTPS URL in production. The gateway refuses to start if unset. |
 | `PAYGATE_AUDIENCE` | unset | Public gateway origin reserved for request-bound authorization v2. Configure the production origin before the gateway cutover; the current v1 gateway does not read it. |
 | `RECIPIENT_ADDRESS` | Development fallback address | Recipient embedded in payment contexts. |
@@ -128,6 +130,16 @@ Common optional variables:
 - Usage is billed to the operator's AI/ML API account, pay-as-you-go. The gateway does not track spend. In the default EVM flow, a valid wallet signature authorizes the payment context but does not establish on-chain settlement; `PAYMENT_AMOUNT` neither collects funds nor limits provider spend. `RATE_LIMIT_ENABLED` applies a per-client-IP rate limit, not a global spending cap. Before enabling this provider for production traffic, configure a provider-side spending limit or quota and monitor usage and account balance.
 - Upstream errors are reported by status code only (`502 upstream_unavailable`, or `504 upstream_timeout` on deadline/cancel); vendor response bodies are not logged or returned.
 - `/readyz` calls `GET /v1/models` and only checks for HTTP 200. That endpoint does not require an API key, so `ok` means the API is reachable; it does not prove that the key is valid, that the selected model can generate, or that the account has credit. Validate the key, model and credit with an operator-controlled completion smoke test. `degraded` means the API answered with a non-200 status (for example 429 or 5xx); `unconfigured` means `AIMLAPI_API_KEY` is not set.
+
+### Optional MartLLM provider
+
+`AI_PROVIDER=martllm` is opt-in; OpenRouter stays the default and nothing falls back from one provider to another. [MartLLM](https://martllm.com/?ref=agent:microai-paygate) is an OpenAI-compatible API for chat, image, video, music and speech models under one key. When it is selected:
+
+- Request text is sent to `https://api.martllm.com/v1/chat/completions` with the configured `MARTLLM_MODEL`. No other host receives the key or the text.
+- Each completion is capped at 512 generated output tokens (`max_tokens`), the same as the AI/ML API provider. This limits output length per request only; input tokens are billed too, and it is not a dollar budget.
+- Usage is billed to the operator's prepaid MartLLM balance. The gateway does not track spend, and `PAYMENT_AMOUNT` neither collects funds nor limits provider spend (see the AI/ML API notes above). A `502` or `504` from the gateway does not show whether MartLLM billed the request: a `502` is also returned when MartLLM answered 200 and the gateway could not decode the body, and a `504` can follow a request MartLLM already received. Check the call on the MartLLM Logs page (https://martllm.com/dashboard/logs), which lists each call's cost. A gateway error after MartLLM has answered, such as `500 receipt_store_failed`, does not undo the completion: it is billed even though the client gets no summary, so a gateway error is not proof that the balance was untouched. Keys: https://martllm.com/signup?ref=agent:microai-paygate&next=/dashboard/keys.
+- Upstream errors are reported by status code only (`502 upstream_unavailable`, or `504 upstream_timeout` on deadline/cancel); vendor response bodies are not logged or returned.
+- `/readyz` calls `GET /v1/models` with the key. MartLLM answers 401 for a key it does not accept, so `ok` means the API is reachable and the key is accepted; it does not prove that the selected model can generate or that the balance covers a request. `degraded` means the API answered with a non-200 status (for example 401, 429 or 5xx); `unconfigured` means `MARTLLM_API_KEY` is not set.
 
 ### Optional Nano payments
 
@@ -184,7 +196,7 @@ cd gateway
 RECEIPT_STORE=memory CACHE_ENABLED=false go run .
 ```
 
-The verifier must be reachable at `VERIFIER_URL` for signed requests. OpenRouter startup requires `OPENROUTER_API_KEY` unless `AI_PROVIDER=ollama` or `AI_PROVIDER=aimlapi` (which requires `AIMLAPI_API_KEY`).
+The verifier must be reachable at `VERIFIER_URL` for signed requests. OpenRouter startup requires `OPENROUTER_API_KEY` unless `AI_PROVIDER=ollama`, `AI_PROVIDER=aimlapi` (which requires `AIMLAPI_API_KEY`) or `AI_PROVIDER=martllm` (which requires `MARTLLM_API_KEY`).
 
 ## Testing
 

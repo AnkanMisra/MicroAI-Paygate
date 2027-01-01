@@ -72,7 +72,7 @@ func TestCacheKeySeparatesProvidersWithSameModel(t *testing.T) {
 	const text = "same text"
 	const model = "shared/model-id"
 	keys := map[string]string{}
-	for _, provider := range []string{"openrouter", "ollama", "aimlapi"} {
+	for _, provider := range []string{"openrouter", "ollama", "aimlapi", "martllm"} {
 		key := getCacheKey(text, provider, model)
 		if other, dup := keys[key]; dup {
 			t.Fatalf("providers %q and %q share cache key %s", other, provider, key)

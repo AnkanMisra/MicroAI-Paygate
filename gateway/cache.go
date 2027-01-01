@@ -190,6 +190,11 @@ func activeCacheModel() string {
 		if model == "" {
 			model = ai.AIMLAPIDefaultModel
 		}
+	} else if os.Getenv("AI_PROVIDER") == "martllm" {
+		model = os.Getenv("MARTLLM_MODEL")
+		if model == "" {
+			model = ai.MartLLMDefaultModel
+		}
 	} else if model == "" {
 		model = "z-ai/glm-4.5-air:free"
 	}
